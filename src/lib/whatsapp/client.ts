@@ -1,0 +1,204 @@
+import { prisma } from "@/lib/prisma";
+import type { Lead, Prisma } from "@prisma/client";
+
+export type SendTextResult = { ok: boolean; messageId?: string; error?: string };
+
+function waCreds() {
+  return {
+    token: process.env.WHATSAPP_ACCESS_TOKEN || "",
+    phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || "",
+    apiVersion: process.env.WHATSAPP_API_VERSION || "v21.0",
+  };
+}
+
+async function sleep(ms: number) {
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type LogMeta = {
+  leadId?: string | null;
+  type?: string;
+  body?: string;
+};
+
+/** Low-level WhatsApp Graph send with retries — used by text + interactive helpers. */
+export async function sendWhatsAppPayload(
+  waId: string,
+  payload: Record<string, unknown>,
+  meta: LogMeta = {},
+): Promise<SendTextResult> {
+  const { token, phoneNumberId, apiVersion } = waCreds();
+  const bodyPreview = meta.body || JSON.stringify(payload).slice(0, 500);
+
+  if (!token || !phoneNumberId) {
+    console.error("[whatsapp] SEND SKIPPED — missing credentials");
+    try {
+      await prisma.messageLog.create({
+        data: {
+          leadId: meta.leadId || undefined,
+          waId,
+          direction: "outbound",
+          type: meta.type || "unknown",
+          body: bodyPreview,
+          payload: { dryRun: true, reason: "missing_credentials", payload } as unknown as Prisma.InputJsonValue,
+        },
+      });
+    } catch (err) {
+      console.error("[whatsapp] log failed", err);
+    }
+    return { ok: false, error: "missing_credentials" };
+  }
+
+  const url = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`;
+  console.log("[whatsapp] sending", meta.type || payload.type, "to", waId);
+
+  const maxAttempts = 2;
+  let lastError = "";
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        },
+        12000,
+      );
+
+      const json = (await res.json().catch(() => ({}))) as {
+        messages?: { id: string }[];
+        error?: { message?: string; code?: number };
+      };
+
+      if (!res.ok) {
+        lastError = json.error?.message || `HTTP ${res.status}`;
+        console.error("[whatsapp] SEND FAILED attempt", attempt, lastError, json);
+        // Don't retry permanent client errors (bad token / payload)
+        const permanent = res.status === 400 || res.status === 401 || res.status === 403;
+        if (!permanent && attempt < maxAttempts) {
+          await sleep(300 * attempt);
+          continue;
+        }
+        try {
+          await prisma.messageLog.create({
+            data: {
+              leadId: meta.leadId || undefined,
+              waId,
+              direction: "outbound",
+              type: meta.type || String(payload.type || "unknown"),
+              body: bodyPreview,
+              payload: { error: json, attempts: attempt, request: payload } as unknown as Prisma.InputJsonValue,
+            },
+          });
+        } catch (err) {
+          console.error("[whatsapp] log failed", err);
+        }
+        return { ok: false, error: lastError };
+      }
+
+      const messageId = json.messages?.[0]?.id;
+      console.log("[whatsapp] SEND OK", messageId);
+      try {
+        await prisma.messageLog.create({
+          data: {
+            leadId: meta.leadId || undefined,
+            waId,
+            direction: "outbound",
+            waMessageId: messageId,
+            type: meta.type || String(payload.type || "unknown"),
+            body: bodyPreview,
+            payload: json,
+          },
+        });
+        if (meta.leadId) {
+          await prisma.lead.update({
+            where: { id: meta.leadId },
+            data: { lastOutboundAt: new Date() },
+          });
+        }
+      } catch (err) {
+        console.error("[whatsapp] post-send db log failed", err);
+      }
+      return { ok: true, messageId };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      console.error("[whatsapp] SEND network error attempt", attempt, lastError);
+      if (attempt < maxAttempts) {
+        await sleep(800 * attempt);
+        continue;
+      }
+    }
+  }
+
+  try {
+    await prisma.messageLog.create({
+      data: {
+        leadId: meta.leadId || undefined,
+        waId,
+        direction: "outbound",
+        type: meta.type || "unknown",
+        body: bodyPreview,
+        payload: { error: lastError, network: true },
+      },
+    });
+  } catch (err) {
+    console.error("[whatsapp] log failed", err);
+  }
+
+  return { ok: false, error: lastError || "send_failed" };
+}
+
+export async function sendWhatsAppText(waId: string, body: string, leadId?: string | null): Promise<SendTextResult> {
+  return sendWhatsAppPayload(
+    waId,
+    {
+      messaging_product: "whatsapp",
+      to: waId,
+      type: "text",
+      text: { preview_url: false, body },
+    },
+    { leadId, type: "text", body },
+  );
+}
+
+export async function sendTemplate(
+  waId: string,
+  templateName: string,
+  languageCode: string,
+  components: unknown[],
+  leadId?: string | null,
+): Promise<SendTextResult> {
+  return sendWhatsAppPayload(
+    waId,
+    {
+      messaging_product: "whatsapp",
+      to: waId,
+      type: "template",
+      template: {
+        name: templateName,
+        language: { code: languageCode },
+        components,
+      },
+    },
+    { leadId, type: "template", body: templateName },
+  );
+}
+
+export async function replyToLead(lead: Lead, body: string) {
+  return sendWhatsAppText(lead.waId, body, lead.id);
+}

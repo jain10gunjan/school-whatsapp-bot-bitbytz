@@ -1,0 +1,259 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+  schemas   = ["public"]
+}
+
+enum Locale {
+  en
+  hi
+
+  @@schema("public")
+}
+
+enum LeadSource {
+  ctwa
+  organic
+  referral
+  admin
+
+  @@schema("public")
+}
+
+enum BotState {
+  NEW
+  AWAITING_LANGUAGE
+  AWAITING_NAME
+  AWAITING_CITY
+  SHOWING_SLOTS
+  AWAITING_SLOT
+  SEAT_HELD
+  AWAITING_PAYMENT
+  PAID
+  REMINDER_SENT
+  ATTENDED
+  NO_SHOW
+  CLOSED
+
+  @@schema("public")
+}
+
+enum EnrollmentStatus {
+  held
+  pending_payment
+  paid
+  cancelled
+  expired
+  attended
+  no_show
+
+  @@schema("public")
+}
+
+enum PaymentStatus {
+  created
+  pending
+  paid
+  failed
+  expired
+  refunded
+
+  @@schema("public")
+}
+
+enum AttendanceStatus {
+  unknown
+  present
+  absent
+
+  @@schema("public")
+}
+
+enum RewardStatus {
+  pending
+  approved
+  paid
+  rejected
+
+  @@schema("public")
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+
+  @@schema("public")
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@schema("public")
+}
+
+model DemoSlot {
+  id          String       @id @default(cuid())
+  title       String
+  startsAt    DateTime
+  endsAt      DateTime
+  timezone    String       @default("Asia/Kolkata")
+  capacity    Int          @default(1)
+  heldCount   Int          @default(0)
+  paidCount   Int          @default(0)
+  joinUrl     String?
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  enrollments Enrollment[]
+
+  @@schema("public")
+}
+
+model Lead {
+  id             String           @id @default(cuid())
+  waId           String           @unique
+  profileName    String?
+  name           String?
+  city           String?
+  locale         Locale           @default(hi)
+  source         LeadSource       @default(organic)
+  ctwaClid       String?
+  referralCode   String           @unique
+  referredById   String?
+  referredBy     Lead?            @relation("LeadReferrals", fields: [referredById], references: [id])
+  referrals      Lead[]           @relation("LeadReferrals")
+  botState       BotState         @default(NEW)
+  botContext     Json             @default("{}")
+  lastInboundAt  DateTime?
+  lastOutboundAt DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  enrollments    Enrollment[]
+  payments       Payment[]
+  attendance     Attendance[]
+  rewardsEarned  ReferralReward[] @relation("RewardEarner")
+  rewardsGiven   ReferralReward[] @relation("RewardSource")
+  messages       MessageLog[]
+
+  @@index([botState])
+  @@index([referredById])
+  @@schema("public")
+}
+
+model Enrollment {
+  id               String           @id @default(cuid())
+  leadId           String
+  lead             Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  slotId           String
+  slot             DemoSlot         @relation(fields: [slotId], references: [id])
+  status           EnrollmentStatus @default(held)
+  holdExpiresAt    DateTime?
+  amountPaise      Int              @default(9900)
+  paymentReminders Int              @default(0)
+  classReminders   Int              @default(0)
+  paidAt           DateTime?
+  cancelledAt      DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  payments         Payment[]
+  attendance       Attendance?
+
+  @@index([leadId, status])
+  @@index([slotId, status])
+  @@index([holdExpiresAt])
+  @@index([status])
+  @@schema("public")
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  leadId            String
+  lead              Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  enrollmentId      String
+  enrollment        Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  provider          String        @default("razorpay")
+  amountPaise       Int
+  currency          String        @default("INR")
+  status            PaymentStatus @default(created)
+  razorpayOrderId   String?       @unique
+  razorpayPaymentId String?       @unique
+  razorpayLinkId    String?       @unique
+  paymentLinkUrl    String?
+  rawPayload        Json?
+  paidAt            DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([enrollmentId])
+  @@index([status])
+  @@schema("public")
+}
+
+model Attendance {
+  id           String           @id @default(cuid())
+  leadId       String
+  lead         Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  enrollmentId String           @unique
+  enrollment   Enrollment       @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  status       AttendanceStatus @default(unknown)
+  markedAt     DateTime?
+  notes        String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([leadId])
+  @@schema("public")
+}
+
+model ReferralReward {
+  id           String       @id @default(cuid())
+  earnerLeadId String
+  earner       Lead         @relation("RewardEarner", fields: [earnerLeadId], references: [id], onDelete: Cascade)
+  sourceLeadId String
+  sourceLead   Lead         @relation("RewardSource", fields: [sourceLeadId], references: [id], onDelete: Cascade)
+  amountPaise  Int          @default(5000)
+  status       RewardStatus @default(pending)
+  note         String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@unique([earnerLeadId, sourceLeadId])
+  @@index([status])
+  @@schema("public")
+}
+
+model MessageLog {
+  id          String           @id @default(cuid())
+  leadId      String?
+  lead        Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  waId        String
+  direction   MessageDirection
+  waMessageId String?          @unique
+  type        String           @default("text")
+  body        String?
+  payload     Json?
+  createdAt   DateTime         @default(now())
+
+  @@index([waId, createdAt])
+  @@index([leadId])
+  @@schema("public")
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@schema("public")
+}

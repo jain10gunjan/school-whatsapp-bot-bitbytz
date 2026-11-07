@@ -1,0 +1,54 @@
+import { requireAdminPage } from "@/lib/auth/admin";
+import { prisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
+
+export default async function LeadsPage() {
+  await requireAdminPage();
+
+  const leads = await prisma.lead.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-3xl font-semibold tracking-tight">Leads</h1>
+        <p className="mt-1 text-sm text-[var(--muted)]">WhatsApp funnel contacts</p>
+      </div>
+      <div className="bf-table-wrap">
+        <table className="bf-table min-w-[800px]">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>City</th>
+              <th>WA</th>
+              <th>Locale</th>
+              <th>State</th>
+              <th>Source</th>
+              <th>Referral</th>
+            </tr>
+          </thead>
+          <tbody>
+            {leads.map((l) => (
+              <tr key={l.id}>
+                <td className="font-medium">{l.name || l.profileName || "—"}</td>
+                <td>{l.city || "—"}</td>
+                <td>{l.waId}</td>
+                <td>{l.locale}</td>
+                <td>
+                  <span className="rounded-md bg-[var(--bg)] px-2 py-0.5 text-xs font-medium text-[var(--primary)]">
+                    {l.botState}
+                  </span>
+                </td>
+                <td>{l.source}</td>
+                <td>{l.referralCode}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
