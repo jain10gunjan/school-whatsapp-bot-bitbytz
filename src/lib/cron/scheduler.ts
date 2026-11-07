@@ -6,7 +6,6 @@ import {
 } from "@/lib/cron/jobs";
 
 declare global {
-  // eslint-disable-next-line no-var
   var __bankFincorpCronStarted: boolean | undefined;
 }
 

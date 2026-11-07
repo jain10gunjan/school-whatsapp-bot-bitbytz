@@ -42,7 +42,7 @@ export async function ensureOpenSlots(force = false) {
 
   void pastResult;
 
-  let openFuture = future.filter(isSeatOpen);
+  const openFuture = future.filter(isSeatOpen);
   if (openFuture.length >= MIN_OPEN_FUTURE_SLOTS) {
     markEnsureOpenSlotsDone();
     return;

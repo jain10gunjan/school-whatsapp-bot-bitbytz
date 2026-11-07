@@ -261,7 +261,7 @@ async function presentCalendarDay(lead: Lead, dateKey: string, offset = 0) {
 }
 
 /** Entry: open clickable week calendar (slots managed in admin). */
-async function sendSlots(lead: Lead, _offset = 0) {
+async function sendSlots(lead: Lead) {
   const copy = t(lead.locale);
   const slots = await listBookableSlots(lead);
   if (!slots.length) {
