@@ -58,10 +58,10 @@ export function startOfWeekKey(dateKey: string): string {
   return addDaysKey(dateKey, -offset);
 }
 
-export function formatDayLabel(dateKey: string, locale: Lead["locale"] | string): string {
+export function formatDayLabel(dateKey: string, _locale?: Lead["locale"] | string): string {
   const bounds = dayBoundsIst(dateKey);
   if (!bounds) return dateKey;
-  return new Intl.DateTimeFormat(locale === "en" ? "en-IN" : "hi-IN", {
+  return new Intl.DateTimeFormat("en-IN", {
     timeZone: SLOT_TZ,
     weekday: "short",
     day: "numeric",
@@ -69,22 +69,28 @@ export function formatDayLabel(dateKey: string, locale: Lead["locale"] | string)
   }).format(bounds.start);
 }
 
-export function formatMonthLabel(dateKey: string, locale: Lead["locale"] | string): string {
+export function formatMonthLabel(dateKey: string, _locale?: Lead["locale"] | string): string {
   const bounds = dayBoundsIst(dateKey);
   if (!bounds) return dateKey;
-  return new Intl.DateTimeFormat(locale === "en" ? "en-IN" : "hi-IN", {
+  return new Intl.DateTimeFormat("en-IN", {
     timeZone: SLOT_TZ,
     month: "long",
     year: "numeric",
   }).format(bounds.start);
 }
 
-export function formatTimeOnly(date: Date, locale: Lead["locale"] | string, timeZone = SLOT_TZ): string {
-  return new Intl.DateTimeFormat(locale === "en" ? "en-IN" : "hi-IN", {
+export function formatTimeOnly(date: Date, _locale?: Lead["locale"] | string, timeZone = SLOT_TZ): string {
+  return new Intl.DateTimeFormat("en-IN", {
     timeZone,
     hour: "numeric",
     minute: "2-digit",
   }).format(date);
+}
+
+/** Never navigate earlier than the current week (Monday start). */
+export function clampToCurrentOrFutureWeek(weekStartKey: string): string {
+  const currentWeek = startOfWeekKey(toDateKey(new Date()));
+  return weekStartKey < currentWeek ? currentWeek : startOfWeekKey(weekStartKey);
 }
 
 export function groupSlotsByDay(slots: CalendarSlot[], timeZone = SLOT_TZ): Map<string, CalendarSlot[]> {

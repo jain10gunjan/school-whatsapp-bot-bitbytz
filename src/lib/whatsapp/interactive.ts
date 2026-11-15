@@ -10,6 +10,7 @@ import {
   formatTimeOnly,
   groupSlotsByDay,
   startOfWeekKey,
+  toDateKey,
   type CalendarSlot,
 } from "@/lib/bot/calendar";
 import { formatSlotWhen } from "@/lib/i18n/messages";
@@ -133,22 +134,15 @@ export async function sendCtaUrl(
   );
 }
 
-export async function sendLanguageButtons(lead: Lead, bodyText: string) {
-  return sendReplyButtons(lead, bodyText, [
-    { id: ACTION.lang("en"), title: "English" },
-    { id: ACTION.lang("hi"), title: "हिंदी" },
-  ]);
-}
-
 export async function sendPostBookingButtons(lead: Lead, bodyText: string, hasMoreSlots: boolean) {
-  const buttons: ReplyButton[] = [{ id: ACTION.cmd("status"), title: lead.locale === "hi" ? "बुकिंग" : "My bookings" }];
+  const buttons: ReplyButton[] = [{ id: ACTION.cmd("status"), title: "My bookings" }];
   if (hasMoreSlots) {
     buttons.push({
       id: ACTION.cmd("book_another"),
-      title: lead.locale === "hi" ? "और बुक करें" : "Book another",
+      title: "Book another",
     });
   }
-  buttons.push({ id: ACTION.cmd("menu"), title: lead.locale === "hi" ? "मेनू" : "Menu" });
+  buttons.push({ id: ACTION.cmd("menu"), title: "Menu" });
   return sendReplyButtons(lead, bodyText, buttons.slice(0, 3));
 }
 
@@ -157,7 +151,7 @@ export async function sendPaymentButtons(lead: Lead, bodyText: string, payUrl: s
   return sendCtaUrl(
     lead,
     bodyText,
-    lead.locale === "hi" ? "अभी भुगतान" : "Pay now",
+    "Pay now",
     payUrl,
   );
 }
@@ -185,11 +179,7 @@ export async function sendSlotPicker(
   const shownIds = page.map((s) => s.id);
 
   const price = formatInrFromPaise(config.demoAmountPaise);
-  const bodyPrefix =
-    opts.bodyPrefix ||
-    (lead.locale === "hi"
-      ? `खुले Live Demo स्लॉट (${price}):`
-      : `Open Live Demo slots (${price}):`);
+  const bodyPrefix = opts.bodyPrefix || `🗓️ *Open Live Demo slots* (${price}):`;
 
   if (page.length <= 3 && offset === 0 && !hasMore) {
     const buttons = page.map((s, i) => ({
@@ -209,7 +199,7 @@ export async function sendSlotPicker(
       .join("\n\n");
     const result = await sendReplyButtons(
       lead,
-      `${bodyPrefix}\n\n${detail}\n\n${lead.locale === "hi" ? "बटन दबाकर चुनें।" : "Tap a button to choose."}`,
+      `${bodyPrefix}\n\n${detail}\n\n👉 Tap a button to choose.`,
       buttons,
     );
     return { result, shownIds, nextOffset: null };
@@ -230,17 +220,17 @@ export async function sendSlotPicker(
   if (hasMore) {
     rows.push({
       id: ACTION.pageSlots(offset + LIST_PAGE_SIZE),
-      title: lead.locale === "hi" ? "और स्लॉट…" : "More slots…",
-      description: lead.locale === "hi" ? "अगले विकल्प देखें" : "See next options",
+      title: "More slots…",
+      description: "See next options",
     });
   }
 
   const result = await sendListMessage(lead, {
-    bodyText: `${bodyPrefix}\n\n${lead.locale === "hi" ? "सूची खोलकर स्लॉट चुनें।" : "Open the list and pick a slot."}`,
-    buttonLabel: lead.locale === "hi" ? "स्लॉट चुनें" : "Choose slot",
-    sectionTitle: lead.locale === "hi" ? "डेमो स्लॉट" : "Demo slots",
+    bodyText: `${bodyPrefix}\n\n👉 Open the list and pick a slot.`,
+    buttonLabel: "Choose slot",
+    sectionTitle: "Demo slots",
     rows,
-    footer: lead.locale === "hi" ? "या नंबर टाइप करें" : "Or type a number",
+    footer: "Or type a number 🔢",
   });
 
   return {
@@ -251,8 +241,8 @@ export async function sendSlotPicker(
 }
 
 /**
- * Clickable calendar week: only days that have open seats.
- * Nav: previous/next week + month view.
+ * Clickable calendar week: only future/open days.
+ * Nav: next week + month view (no previous week).
  */
 export async function sendWeekCalendar(
   lead: Lead,
@@ -263,44 +253,36 @@ export async function sendWeekCalendar(
   const byDay = groupSlotsByDay(slots);
   const days = daysInWeek(weekStart);
   const price = formatInrFromPaise(config.demoAmountPaise);
-  const hi = lead.locale === "hi";
+  const todayKey = toDateKey(new Date());
 
   const rows: ListRow[] = [];
   for (const day of days) {
+    if (day < todayKey) continue; // upcoming / future dates only
     const daySlots = byDay.get(day);
     if (!daySlots?.length) continue;
     const first = formatTimeOnly(daySlots[0].startsAt, lead.locale, daySlots[0].timezone);
     rows.push({
       id: ACTION.calDay(day),
       title: waTitle(formatDayLabel(day, lead.locale), 24),
-      description: waDesc(
-        hi ? `${daySlots.length} स्लॉट · ${first} से` : `${daySlots.length} slot(s) · from ${first}`,
-        72,
-      ),
+      description: waDesc(`${daySlots.length} slot(s) · from ${first}`, 72),
     });
   }
 
-  const prevWeek = addDaysKey(weekStart, -7);
   const nextWeek = addDaysKey(weekStart, 7);
   const monthAnchor = weekStart;
 
   // Reserve room for nav (max 10 rows total)
-  while (rows.length > 7) rows.pop();
+  while (rows.length > 8) rows.pop();
 
   rows.push({
-    id: ACTION.calWeek(prevWeek),
-    title: hi ? "◀ पिछला सप्ताह" : "◀ Prev week",
-    description: hi ? "पिछले 7 दिन" : "Previous 7 days",
-  });
-  rows.push({
     id: ACTION.calWeek(nextWeek),
-    title: hi ? "अगला सप्ताह ▶" : "Next week ▶",
-    description: hi ? "अगले 7 दिन" : "Upcoming 7 days",
+    title: "Next week →",
+    description: "Upcoming 7 days",
   });
   if (rows.length < 10) {
     rows.push({
       id: ACTION.calMonth(monthAnchor),
-      title: hi ? "महीने के दिन" : "Month view",
+      title: "Month view",
       description: waDesc(formatMonthLabel(monthAnchor, lead.locale), 72),
     });
   }
@@ -308,32 +290,32 @@ export async function sendWeekCalendar(
   const openDays = rows.filter((r) => r.id.startsWith("cal:day:")).length;
   const body =
     opts.bodyPrefix ||
-    (hi
-      ? `📅 *सप्ताह कैलेंडर* (${price})\n${formatDayLabel(weekStart, lead.locale)} – ${formatDayLabel(addDaysKey(weekStart, 6), lead.locale)}\n\nदिन चुनें — खुली सीटें दिखेंगी।`
-      : `📅 *Week calendar* (${price})\n${formatDayLabel(weekStart, lead.locale)} – ${formatDayLabel(addDaysKey(weekStart, 6), lead.locale)}\n\nPick a day to see open times.`);
+    [
+      `🗓️ *Step 2 — Week calendar* (${price})`,
+      `📅 ${formatDayLabel(weekStart, lead.locale)} – ${formatDayLabel(addDaysKey(weekStart, 6), lead.locale)}`,
+      ``,
+      `👉 Pick a day to see open times.`,
+    ].join("\n");
 
   if (!openDays) {
-    // No seats this week — still send nav so user can jump
     return sendListMessage(lead, {
-      bodyText: hi
-        ? `${body}\n\nइस सप्ताह कोई खुली सीट नहीं। अगला/पिछला सप्ताह आज़माएँ।`
-        : `${body}\n\nNo open seats this week. Try next/previous week.`,
-      buttonLabel: hi ? "कैलेंडर" : "Calendar",
-      sectionTitle: hi ? "नेविगेशन" : "Navigate",
+      bodyText: `${body}\n\n📭 No open seats this week.\n➡️ Try next week.`,
+      buttonLabel: "Calendar",
+      sectionTitle: "Navigate",
       rows: rows.filter((r) => !r.id.startsWith("cal:day:")).slice(0, 10),
     });
   }
 
   return sendListMessage(lead, {
     bodyText: body,
-    buttonLabel: hi ? "दिन चुनें" : "Pick a day",
-    sectionTitle: hi ? "उपलब्ध दिन" : "Available days",
+    buttonLabel: "Pick a day",
+    sectionTitle: "Available days",
     rows: rows.slice(0, 10),
-    footer: hi ? "एडमिन स्लॉट सेट करता है" : "Slots managed by admin",
+    footer: "Upcoming dates only ✨",
   });
 }
 
-/** Month view: clickable days that have availability (paginated via week jump if many). */
+/** Month view: clickable future days that have availability. */
 export async function sendMonthCalendar(
   lead: Lead,
   slots: CalendarSlot[],
@@ -341,8 +323,8 @@ export async function sendMonthCalendar(
   bodyPrefix?: string,
 ): Promise<SendTextResult> {
   const byDay = groupSlotsByDay(slots);
-  const days = availableDaysInMonth(byDay, anchorKey);
-  const hi = lead.locale === "hi";
+  const todayKey = toDateKey(new Date());
+  const days = availableDaysInMonth(byDay, anchorKey).filter((d) => d >= todayKey);
   const price = formatInrFromPaise(config.demoAmountPaise);
   const monthLabel = formatMonthLabel(anchorKey, lead.locale);
 
@@ -351,36 +333,30 @@ export async function sendMonthCalendar(
     return {
       id: ACTION.calDay(day),
       title: waTitle(formatDayLabel(day, lead.locale), 24),
-      description: waDesc(
-        hi ? `${daySlots.length} खुले स्लॉट` : `${daySlots.length} open slot(s)`,
-        72,
-      ),
+      description: waDesc(`${daySlots.length} open slot(s)`, 72),
     };
   });
 
   rows.push({
     id: ACTION.calWeek(startOfWeekKey(anchorKey)),
-    title: hi ? "सप्ताह व्यू" : "Week view",
-    description: hi ? "7 दिनों का कैलेंडर" : "7-day calendar",
+    title: "Week view",
+    description: "7-day calendar",
   });
 
   if (days.length > 8) {
-    // Jump to week of 9th available day
     rows.push({
       id: ACTION.calWeek(startOfWeekKey(days[8])),
-      title: hi ? "और दिन…" : "More days…",
-      description: hi ? "अगले उपलब्ध दिन" : "More available days",
+      title: "More days…",
+      description: "More available days",
     });
   }
 
   return sendListMessage(lead, {
     bodyText:
       bodyPrefix ||
-      (hi
-        ? `📅 *${monthLabel}* (${price})\n\nजिस दिन स्लॉट हैं उसे चुनें।`
-        : `📅 *${monthLabel}* (${price})\n\nPick a day that has open seats.`),
-    buttonLabel: hi ? "दिन चुनें" : "Pick a day",
-    sectionTitle: hi ? "इस महीने" : "This month",
+      `🗓️ *${monthLabel}* (${price})\n\n👉 Pick a day that has open seats.`,
+    buttonLabel: "Pick a day",
+    sectionTitle: "This month",
     rows: rows.slice(0, 10),
   });
 }

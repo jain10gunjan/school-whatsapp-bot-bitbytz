@@ -33,11 +33,6 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookPayload) {
       for (const message of value.messages) {
         if (!message.from || !message.id) continue;
 
-        const existing = await prisma.messageLog.findUnique({
-          where: { waMessageId: message.id },
-        });
-        if (existing) continue;
-
         const waId = parseWaId(message.from);
         const contact = value.contacts?.find((c) => parseWaId(c.wa_id || "") === waId);
         const referralCode = message.referral?.source_url?.match(/[?&]ref=([A-Z0-9]+)/i)?.[1];
@@ -52,17 +47,23 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookPayload) {
 
         const body = extractInboundAction(message) || (message.referral ? "hi" : "");
 
-        await prisma.messageLog.create({
-          data: {
-            leadId: lead.id,
-            waId,
-            direction: "inbound",
-            waMessageId: message.id,
-            type: message.type || "text",
-            body,
-            payload: message as unknown as object,
-          },
-        });
+        // Claim message id first (unique) — skips duplicates without a separate SELECT
+        try {
+          await prisma.messageLog.create({
+            data: {
+              leadId: lead.id,
+              waId,
+              direction: "inbound",
+              waMessageId: message.id,
+              type: message.type || "text",
+              body,
+              payload: message as unknown as object,
+            },
+          });
+        } catch {
+          // Already processed (unique waMessageId) or transient write error
+          continue;
+        }
 
         if (body || message.referral) {
           try {

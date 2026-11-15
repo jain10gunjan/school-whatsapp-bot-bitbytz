@@ -22,7 +22,7 @@ export default async function LeadsPage() {
           <thead>
             <tr>
               <th>Name</th>
-              <th>City</th>
+              <th>Location</th>
               <th>WA</th>
               <th>Locale</th>
               <th>State</th>

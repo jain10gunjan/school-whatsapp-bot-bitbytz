@@ -126,7 +126,7 @@ model Lead {
   profileName    String?
   name           String?
   city           String?
-  locale         Locale           @default(hi)
+  locale         Locale           @default(en)
   source         LeadSource       @default(organic)
   ctwaClid       String?
   referralCode   String           @unique

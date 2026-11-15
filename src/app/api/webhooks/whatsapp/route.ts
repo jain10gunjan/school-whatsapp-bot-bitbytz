@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { isVerifyTokenValid, verifyWhatsAppSignature } from "@/lib/whatsapp/verify";
 import {
   processWhatsAppWebhook,
@@ -20,7 +20,11 @@ export async function GET(req: Request) {
     });
   }
 
-  console.warn("[whatsapp] verify rejected", { mode, tokenOk: isVerifyTokenValid(token), hasChallenge: Boolean(challenge) });
+  console.warn("[whatsapp] verify rejected", {
+    mode,
+    tokenOk: isVerifyTokenValid(token),
+    hasChallenge: Boolean(challenge),
+  });
   return NextResponse.json(
     {
       error: "Forbidden",
@@ -35,7 +39,9 @@ export async function POST(req: Request) {
   const signature = req.headers.get("x-hub-signature-256");
 
   if (!verifyWhatsAppSignature(rawBody, signature)) {
-    console.error("[whatsapp] invalid signature — check WHATSAPP_APP_SECRET matches Meta App settings → Basic → App secret");
+    console.error(
+      "[whatsapp] invalid signature — check WHATSAPP_APP_SECRET matches Meta App settings → Basic → App secret",
+    );
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
@@ -46,24 +52,29 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  console.log("[whatsapp] inbound", JSON.stringify({
-    object: payload.object,
-    messages: payload.entry?.[0]?.changes?.[0]?.value?.messages?.map((m) => ({
-      from: m.from,
-      type: m.type,
-      text: m.text?.body,
-    })),
-  }));
+  console.log(
+    "[whatsapp] inbound",
+    JSON.stringify({
+      object: payload.object,
+      messages: payload.entry?.[0]?.changes?.[0]?.value?.messages?.map((m) => ({
+        from: m.from,
+        type: m.type,
+        text: m.text?.body,
+      })),
+    }),
+  );
 
-  // Process inline so replies always complete under next/ngrok (after() was dropping work in dev).
-  // Still return 200 quickly enough for Meta when Graph send finishes.
-  try {
-    const result = await processWhatsAppWebhook(payload);
-    console.log("[whatsapp] processed", result);
-    return NextResponse.json({ ok: true, ...result });
-  } catch (err) {
-    console.error("[whatsapp webhook]", err);
-    // Always 200 to Meta so it does not disable the webhook callback.
-    return NextResponse.json({ ok: false }, { status: 200 });
-  }
+  // Ack Meta immediately; finish bot reply in the background so Graph latency
+  // is not stacked behind Meta's webhook wait. `after()` keeps the work alive
+  // on Node (Coolify / next start) and in modern Next.js.
+  after(async () => {
+    try {
+      const result = await processWhatsAppWebhook(payload);
+      console.log("[whatsapp] processed", result);
+    } catch (err) {
+      console.error("[whatsapp webhook]", err);
+    }
+  });
+
+  return NextResponse.json({ ok: true, queued: true });
 }

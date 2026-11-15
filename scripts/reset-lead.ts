@@ -19,7 +19,7 @@ async function main() {
       name: null,
       city: null,
       botContext: {},
-      locale: "hi",
+      locale: "en",
     },
     create: {
       waId,

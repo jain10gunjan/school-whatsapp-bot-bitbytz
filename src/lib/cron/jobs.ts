@@ -44,7 +44,7 @@ export async function runPaymentRemindersJob() {
       await sendTemplate(
         enrollment.lead.waId,
         config.templates.paymentReminder,
-        enrollment.lead.locale === "hi" ? "hi" : config.templates.language,
+        config.templates.language,
         [
           {
             type: "body",
@@ -102,7 +102,7 @@ export async function runClassRemindersJob() {
       await sendTemplate(
         enrollment.lead.waId,
         config.templates.classReminder,
-        enrollment.lead.locale === "hi" ? "hi" : config.templates.language,
+        config.templates.language,
         [
           {
             type: "body",

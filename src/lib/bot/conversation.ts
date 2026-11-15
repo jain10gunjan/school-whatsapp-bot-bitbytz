@@ -1,10 +1,9 @@
-import type { Lead, Locale } from "@prisma/client";
+import type { Lead } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { t, formatSlotWhen } from "@/lib/i18n/messages";
 import { replyToLead, type SendTextResult } from "@/lib/whatsapp/client";
 import {
-  sendLanguageButtons,
   sendPaymentButtons,
   sendPostBookingButtons,
   sendSlotPicker,
@@ -16,6 +15,7 @@ import { setLeadState } from "@/lib/bot/leads";
 import { ensureOpenSlots, formatSlotList, holdSeatAndCreatePayment, listOpenSlots } from "@/lib/bot/slots";
 import { ACTION, parseBotAction } from "@/lib/bot/actions";
 import {
+  clampToCurrentOrFutureWeek,
   dayBoundsIst,
   formatDayLabel,
   startOfWeekKey,
@@ -27,14 +27,38 @@ function normalize(text: string) {
   return text.trim().toLowerCase();
 }
 
-function detectLocaleChoice(text: string): Locale | null {
-  const action = parseBotAction(text);
-  if (action.type === "lang") return action.locale;
+/** Parse "Name\\nLocation" (or Name - Location). Also accepts geo: from WhatsApp pin. */
+function parseNameAndLocation(text: string): { name: string; location: string } | null {
+  const raw = text.trim();
+  if (!raw) return null;
 
-  const n = normalize(text);
-  if (n === "1" || n === "en" || n === "english" || n.startsWith("english")) return "en";
-  if (n === "2" || n === "hindi" || n.includes("हिंदी") || n.includes("हिन्दी") || n.startsWith("hindi")) {
-    return "hi";
+  // WhatsApp location pin alone — needs name in a follow-up (handled by caller)
+  if (raw.toLowerCase().startsWith("geo:")) {
+    const location = raw.slice(4).trim().slice(0, 240);
+    if (location.length >= 2) return { name: "", location };
+    return null;
+  }
+
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length >= 2) {
+    const name = lines[0].replace(/^geo:/i, "").slice(0, 80);
+    const location = lines
+      .slice(1)
+      .map((l) => l.replace(/^geo:/i, "").trim())
+      .join(", ")
+      .slice(0, 240);
+    if (name.length >= 2 && location.length >= 2) return { name, location };
+    return null;
+  }
+
+  const single = lines[0] || raw;
+  const split = single.match(/^(.{2,80}?)\s*[-–—,]\s*(.{2,240})$/);
+  if (split) {
+    return { name: split[1].trim().slice(0, 80), location: split[2].trim().slice(0, 240) };
   }
   return null;
 }
@@ -99,7 +123,8 @@ async function listBookableSlots(lead: Lead) {
   const [open, booked] = await Promise.all([listOpenSlots(50), getBookedSlotIds(lead.id)]);
   let available = open.filter((s) => !booked.has(s.id));
   if (!available.length) {
-    await ensureOpenSlots(true);
+    // Throttled maintain — don't force a heavy rebuild on every empty reply
+    await ensureOpenSlots(false);
     const open2 = await listOpenSlots(50);
     available = open2.filter((s) => !booked.has(s.id));
   }
@@ -120,7 +145,7 @@ function formatBookingLines(
       if (enrollment.status === "paid" || enrollment.status === "attended") {
         return `${i + 1}. ✅ ${enrollment.slot.title}\n   📅 ${when}`;
       }
-      return `${i + 1}. ⏳ ${enrollment.slot.title}\n   📅 ${when}\n   ${locale === "hi" ? "भुगतान बाकी — *pay* भेजें" : "Payment pending — reply *pay*"}`;
+      return `${i + 1}. ⏳ ${enrollment.slot.title}\n   📅 ${when}\n   💳 Payment pending — reply *pay*`;
     })
     .join("\n\n");
 }
@@ -174,9 +199,7 @@ async function bookingPrefix(lead: Lead): Promise<string | undefined> {
     orderBy: { createdAt: "desc" },
     take: 5,
   });
-  return `${copy.alreadyBooked(formatBookingLines(enrollments, lead.locale))}\n\n${
-    lead.locale === "hi" ? "एक और डेमो बुक करें:" : "Book another demo:"
-  }`;
+  return `${copy.alreadyBooked(formatBookingLines(enrollments, lead.locale))}\n\n➕ *Book another demo:*`;
 }
 
 async function presentCalendarWeek(lead: Lead, weekAnchorKey?: string, bodyPrefix?: string) {
@@ -189,7 +212,7 @@ async function presentCalendarWeek(lead: Lead, weekAnchorKey?: string, bodyPrefi
 
   const todayKey = toDateKey(new Date(), SLOT_TZ);
   const anchor = weekAnchorKey || todayKey;
-  const weekStart = startOfWeekKey(anchor);
+  const weekStart = clampToCurrentOrFutureWeek(startOfWeekKey(anchor));
 
   await setLeadState(lead.id, "SHOWING_SLOTS", {
     botContext: { view: "week", weekStart },
@@ -235,23 +258,26 @@ async function presentCalendarDay(lead: Lead, dateKey: string, offset = 0) {
   const bounds = dayBoundsIst(dateKey);
   if (!bounds) return presentCalendarWeek(lead);
 
+  const todayKey = toDateKey(new Date(), SLOT_TZ);
+  if (dateKey < todayKey) {
+    return presentCalendarWeek(
+      lead,
+      todayKey,
+      "⚠️ Past dates are not available.\n🗓️ Please pick an upcoming day.",
+    );
+  }
+
   const daySlots = slots.filter((s) => {
     const key = toDateKey(s.startsAt, s.timezone || SLOT_TZ);
     return key === dateKey;
   });
 
   if (!daySlots.length) {
-    const msg =
-      lead.locale === "hi"
-        ? `${formatDayLabel(dateKey, lead.locale)} पर कोई खुली सीट नहीं। दूसरा दिन चुनें।`
-        : `No open seats on ${formatDayLabel(dateKey, lead.locale)}. Pick another day.`;
+    const msg = `📭 No open seats on ${formatDayLabel(dateKey, lead.locale)}.\n🗓️ Pick another day.`;
     return presentCalendarWeek(lead, dateKey, msg);
   }
 
-  const prefix =
-    lead.locale === "hi"
-      ? `📅 *${formatDayLabel(dateKey, lead.locale)}*\nसमय चुनें:`
-      : `📅 *${formatDayLabel(dateKey, lead.locale)}*\nPick a time:`;
+  const prefix = `🗓️ *Step 2 — ${formatDayLabel(dateKey, lead.locale)}*\n⏰ Pick a time:`;
 
   // Single WhatsApp send (no follow-up nav message — that doubled latency on every day tap)
   return presentSlots(lead, daySlots, prefix, offset, {
@@ -299,8 +325,8 @@ async function sendStatus(lead: Lead) {
   if (!enrollments.length) {
     return withButtonFallback(lead, copy.statusNone, () =>
       sendReplyButtons(lead, copy.statusNone, [
-        { id: ACTION.cmd("slots"), title: lead.locale === "hi" ? "स्लॉट देखें" : "View slots" },
-        { id: ACTION.cmd("menu"), title: lead.locale === "hi" ? "मेनू" : "Menu" },
+        { id: ACTION.cmd("slots"), title: "View slots" },
+        { id: ACTION.cmd("menu"), title: "Menu" },
       ]),
     );
   }
@@ -309,7 +335,7 @@ async function sendStatus(lead: Lead) {
   const more = await listBookableSlots(lead);
   const body = more.length
     ? `${copy.alreadyBooked(bookings)}\n\n${
-        lead.locale === "hi" ? "एक और बुक करना चाहते हैं?" : "Want to book another?"
+        "➕ Want to book another?"
       }`
     : `${copy.alreadyBooked(bookings)}\n\n${copy.noMoreSlots}`;
 
@@ -317,19 +343,9 @@ async function sendStatus(lead: Lead) {
 }
 
 async function startOnboarding(lead: Lead) {
-  await setLeadState(lead.id, "AWAITING_LANGUAGE");
-  const body = t(lead.locale).welcome();
-  try {
-    const result = await sendLanguageButtons(lead, body);
-    if (result.ok) return result;
-    console.warn("[bot] language buttons failed", result.error);
-  } catch (err) {
-    console.warn("[bot] language buttons error", err);
-  }
-  return replyToLead(
-    lead,
-    `${body}\n\n1. English\n2. हिंदी`,
-  );
+  const updated = await setLeadState(lead.id, "AWAITING_NAME", { locale: "en" });
+  const copy = t("en");
+  return replyToLead(updated, `${copy.welcome()}\n\n${copy.askNameLocation}`);
 }
 
 /** Interactive first; always land a text message if buttons/list fail. */
@@ -372,9 +388,7 @@ async function greetOrRebook(lead: Lead) {
     return withButtonFallback(lead, body, () => sendPostBookingButtons(lead, body, false));
   }
 
-  const prefix = `${copy.alreadyBooked(bookings)}\n\n${
-    lead.locale === "hi" ? "एक और डेमो बुक करें:" : "Book another demo:"
-  }`;
+  const prefix = `${copy.alreadyBooked(bookings)}\n\n➕ *Book another demo:*`;
   return presentCalendarWeek(lead, undefined, prefix);
 }
 
@@ -390,7 +404,7 @@ async function sendHeldPayment(lead: Lead, text: string, payUrl: string) {
     // Last resort only if WhatsApp rejects the Pay now button
     return replyToLead(
       lead,
-      `${text}\n\n${lead.locale === "hi" ? "लिंक:" : "Link:"} ${payUrl}`,
+      `${text}\n\nLink: ${payUrl}`,
     );
   }
   return replyToLead(lead, text);
@@ -403,10 +417,10 @@ export async function handleInboundText(lead: Lead, text: string): Promise<SendT
 
   console.log("[bot] state=", lead.botState, "raw=", text, "action=", action);
 
-  // Structured interactive actions first (scalable routing)
+  // Language buttons retired — always continue in English
   if (action.type === "lang") {
-    const updated = await setLeadState(lead.id, "AWAITING_NAME", { locale: action.locale });
-    return replyToLead(updated, t(action.locale).askName);
+    const updated = await setLeadState(lead.id, "AWAITING_NAME", { locale: "en" });
+    return replyToLead(updated, t("en").askNameLocation);
   }
 
   if (action.type === "slot") {
@@ -465,28 +479,66 @@ export async function handleInboundText(lead: Lead, text: string): Promise<SendT
 
   switch (lead.botState) {
     case "AWAITING_LANGUAGE": {
-      const locale = detectLocaleChoice(text);
-      if (!locale) {
-        return startOnboarding(lead);
-      }
-      const updated = await setLeadState(lead.id, "AWAITING_NAME", { locale });
-      return replyToLead(updated, t(locale).askName);
+      // Legacy state — skip Hindi/English picker and ask name + address
+      return startOnboarding(lead);
     }
     case "AWAITING_NAME": {
-      const name = text.trim().slice(0, 80);
-      if (name.length < 2) {
-        return replyToLead(lead, copy.askName);
+      const ctx = (lead.botContext || {}) as { awaitingNameOnly?: boolean; location?: string };
+
+      // Already have location from a pin — accept name only
+      if (ctx.awaitingNameOnly && ctx.location) {
+        const nameOnly = text.trim().replace(/^geo:/i, "").slice(0, 80);
+        if (nameOnly.length < 2 || nameOnly.toLowerCase().startsWith("geo:")) {
+          return replyToLead(lead, copy.askNameOnly);
+        }
+        // If they sent name+location again, parse fully
+        const parsedAgain = parseNameAndLocation(text);
+        if (parsedAgain?.name && parsedAgain.location) {
+          const refreshed = await setLeadState(lead.id, "SHOWING_SLOTS", {
+            locale: "en",
+            name: parsedAgain.name,
+            city: parsedAgain.location,
+            botContext: {},
+          });
+          return sendSlots(refreshed);
+        }
+        const refreshed = await setLeadState(lead.id, "SHOWING_SLOTS", {
+          locale: "en",
+          name: nameOnly,
+          city: ctx.location,
+          botContext: {},
+        });
+        return sendSlots(refreshed);
       }
-      const updated = await setLeadState(lead.id, "AWAITING_CITY", { name });
-      return replyToLead(updated, t(updated.locale).askCity(name));
+
+      const parsed = parseNameAndLocation(text);
+      if (!parsed) {
+        return replyToLead(lead, copy.askNameLocationRetry);
+      }
+      // Location pin without name — save location, ask name only
+      if (!parsed.name && parsed.location) {
+        await setLeadState(lead.id, "AWAITING_NAME", {
+          locale: "en",
+          city: parsed.location,
+          botContext: { awaitingNameOnly: true, location: parsed.location },
+        });
+        return replyToLead(lead, copy.askNameOnly);
+      }
+      const refreshed = await setLeadState(lead.id, "SHOWING_SLOTS", {
+        locale: "en",
+        name: parsed.name,
+        city: parsed.location,
+        botContext: {},
+      });
+      return sendSlots(refreshed);
     }
     case "AWAITING_CITY": {
-      const city = text.trim().slice(0, 80);
-      if (city.length < 2) {
-        return replyToLead(lead, copy.askCity(lead.name || ""));
+      // Legacy mid-flow: treat reply as location, then show slots
+      const location = text.trim().replace(/^geo:/i, "").slice(0, 240);
+      if (location.length < 2) {
+        return replyToLead(lead, copy.askNameLocationRetry);
       }
-      await setLeadState(lead.id, "SHOWING_SLOTS", { city });
-      const refreshed = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
+      const refreshed = await setLeadState(lead.id, "SHOWING_SLOTS", { locale: "en", city: location });
       return sendSlots(refreshed);
     }
     case "SHOWING_SLOTS":
@@ -567,14 +619,11 @@ async function mapHoldError(lead: Lead, err: unknown): Promise<SendTextResult> {
   const code = err instanceof Error ? err.message : "ERROR";
   console.error("[bot] hold seat failed", code, err);
   if (code === "ALREADY_BOOKED_SLOT") {
-    const body =
-      lead.locale === "hi"
-        ? "यह स्लॉट आपने पहले ही बुक कर लिया है।"
-        : "You already booked this slot.";
+    const body = "ℹ️ You already booked this slot.";
     return withButtonFallback(lead, body, () =>
       sendReplyButtons(lead, body, [
-        { id: ACTION.cmd("slots"), title: lead.locale === "hi" ? "और स्लॉट" : "Other slots" },
-        { id: ACTION.cmd("status"), title: lead.locale === "hi" ? "बुकिंग" : "My bookings" },
+        { id: ACTION.cmd("slots"), title: "Other slots" },
+        { id: ACTION.cmd("status"), title: "My bookings" },
       ]),
     );
   }
@@ -584,15 +633,8 @@ async function mapHoldError(lead: Lead, err: unknown): Promise<SendTextResult> {
   if (code === "RAZORPAY_KEYS_MISSING" || code.startsWith("RAZORPAY_")) {
     return replyToLead(
       lead,
-      lead.locale === "hi"
-        ? "भुगतान अभी सेट नहीं है। थोड़ी देर बाद कोशिश करें।"
-        : "Payments are temporarily unavailable. Please try again shortly.",
+      "⚠️ Payments are temporarily unavailable.\n🔄 Please try again shortly.",
     );
   }
-  return replyToLead(
-    lead,
-    lead.locale === "hi"
-      ? "बुकिंग में समस्या हुई। नीचे से फिर चुनें।"
-      : "Booking hit a snag. Please pick a slot again.",
-  );
+  return replyToLead(lead, "⚠️ Booking hit a snag.\n🗓️ Please pick a slot again.");
 }
