@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { replyToLead } from "@/lib/whatsapp/client";
-import { formatSlotWhen, t } from "@/lib/i18n/messages";
+import { formatTimeLabel, t } from "@/lib/i18n/messages";
+import { formatDateLong } from "@/lib/bot/booking-dates";
+import { toDateKey, SLOT_TZ } from "@/lib/bot/calendar";
 
 export async function markEnrollmentPaid(input: {
   enrollmentId: string;
@@ -87,11 +89,14 @@ export async function markEnrollmentPaid(input: {
 
   const slot = payment.enrollment.slot;
   const copy = t(payment.lead.locale);
+  const dateKey = toDateKey(slot.startsAt, slot.timezone || SLOT_TZ);
   await replyToLead(
     payment.lead,
     copy.paymentSuccess(
-      slot.title,
-      formatSlotWhen(slot.startsAt, payment.lead.locale, slot.timezone),
+      payment.lead.name || "",
+      payment.lead.city || "",
+      formatDateLong(dateKey),
+      formatTimeLabel(slot.startsAt, slot.timezone || SLOT_TZ),
     ),
   );
 

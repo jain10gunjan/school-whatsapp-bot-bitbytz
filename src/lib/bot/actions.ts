@@ -1,35 +1,48 @@
 /**
  * Stable WhatsApp interactive action IDs.
- * Prefer these over button titles so copy/locale changes never break routing.
  *
  * Conventions:
- * - lang:<en|hi>
- * - slot:<demoSlotId>
- * - cmd:<status|slots|menu|help|pay|book_another|calendar>
- * - page:slots:<offset>
- * - cal:week:YYYY-MM-DD   → week view anchored on that Monday (or any day; normalized)
- * - cal:day:YYYY-MM-DD    → times for that local day
- * - cal:month:YYYY-MM-DD  → month days-with-slots (anchor any day in month)
+ * - interest:yes | interest:no
+ * - date:YYYY-MM-DD
+ * - timeslot:HHMM   (e.g. timeslot:1000 → 10:00 AM)
+ * - slot:<demoSlotId>  (legacy / direct book)
+ * - cmd:<status|slots|menu|help|pay|book_another>
  */
 
 export type BotAction =
-  | { type: "lang"; locale: "en" | "hi" }
+  | { type: "interest"; value: "yes" | "no" }
+  | { type: "date"; dateKey: string }
+  | { type: "timeslot"; hhmm: string; label: string }
   | { type: "slot"; slotId: string }
   | {
       type: "cmd";
-      cmd: "status" | "slots" | "menu" | "help" | "pay" | "book_another" | "calendar";
+      cmd: "status" | "slots" | "menu" | "help" | "pay" | "book_another";
     }
-  | { type: "page"; resource: "slots"; offset: number }
+  | { type: "lang"; locale: "en" | "hi" }
   | { type: "cal"; view: "week" | "day" | "month"; dateKey: string }
+  | { type: "page"; resource: "slots"; offset: number }
   | { type: "text"; text: string };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const CMDS = ["status", "slots", "menu", "help", "pay", "book_another", "calendar"] as const;
+const HHMM_RE = /^\d{4}$/;
+const CMDS = ["status", "slots", "menu", "help", "pay", "book_another"] as const;
+
+/** Fixed demo times (IST) matching the booking flow. */
+export const DEMO_TIME_SLOTS = [
+  { hhmm: "1000", hour: 10, minute: 0, label: "10:00 AM" },
+  { hhmm: "1200", hour: 12, minute: 0, label: "12:00 PM" },
+  { hhmm: "1600", hour: 16, minute: 0, label: "4:00 PM" },
+  { hhmm: "1800", hour: 18, minute: 0, label: "6:00 PM" },
+] as const;
 
 export const ACTION = {
-  lang: (locale: "en" | "hi") => `lang:${locale}`,
+  interestYes: () => "interest:yes",
+  interestNo: () => "interest:no",
+  date: (dateKey: string) => `date:${dateKey}`,
+  timeslot: (hhmm: string) => `timeslot:${hhmm}`,
   slot: (slotId: string) => `slot:${slotId}`,
   cmd: (cmd: (typeof CMDS)[number]) => `cmd:${cmd}`,
+  lang: (locale: "en" | "hi") => `lang:${locale}`,
   pageSlots: (offset: number) => `page:slots:${offset}`,
   calWeek: (dateKey: string) => `cal:week:${dateKey}`,
   calDay: (dateKey: string) => `cal:day:${dateKey}`,
@@ -39,6 +52,33 @@ export const ACTION = {
 export function parseBotAction(raw: string): BotAction {
   const value = raw.trim();
   if (!value) return { type: "text", text: "" };
+
+  if (value === "interest:yes" || value === "interest_yes") {
+    return { type: "interest", value: "yes" };
+  }
+  if (value === "interest:no" || value === "interest_no") {
+    return { type: "interest", value: "no" };
+  }
+
+  if (value.startsWith("date:")) {
+    const dateKey = value.slice(5);
+    if (DATE_RE.test(dateKey)) return { type: "date", dateKey };
+  }
+
+  if (value.startsWith("timeslot:")) {
+    const hhmm = value.slice(9);
+    if (HHMM_RE.test(hhmm)) {
+      const found = DEMO_TIME_SLOTS.find((s) => s.hhmm === hhmm);
+      return { type: "timeslot", hhmm, label: found?.label || hhmm };
+    }
+  }
+
+  // legacy slot_1000 style from the flow JSON
+  if (value.startsWith("slot_") && HHMM_RE.test(value.slice(5))) {
+    const hhmm = value.slice(5);
+    const found = DEMO_TIME_SLOTS.find((s) => s.hhmm === hhmm);
+    return { type: "timeslot", hhmm, label: found?.label || hhmm };
+  }
 
   if (value.startsWith("lang:")) {
     const locale = value.slice(5);
@@ -77,7 +117,6 @@ export function parseBotAction(raw: string): BotAction {
   return { type: "text", text: value };
 }
 
-/** Truncate for WhatsApp button/list title limits. */
 export function waTitle(text: string, max = 20): string {
   const t = text.trim().replace(/\s+/g, " ");
   if (t.length <= max) return t;

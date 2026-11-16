@@ -13,6 +13,7 @@ import {
   toDateKey,
   type CalendarSlot,
 } from "@/lib/bot/calendar";
+import { formatDateRowTitle } from "@/lib/bot/booking-dates";
 import { formatSlotWhen } from "@/lib/i18n/messages";
 import { formatInrFromPaise } from "@/lib/utils";
 import { config } from "@/lib/config";
@@ -147,13 +148,41 @@ export async function sendPostBookingButtons(lead: Lead, bodyText: string, hasMo
 }
 
 export async function sendPaymentButtons(lead: Lead, bodyText: string, payUrl: string) {
+  const price = formatInrFromPaise(config.demoAmountPaise);
   // Prefer one-tap CTA URL; Cloud API may reject it on some WABAs — caller falls back to text.
-  return sendCtaUrl(
-    lead,
+  return sendCtaUrl(lead, bodyText, `Pay ${price}`, payUrl);
+}
+
+/** Next 7 days from tomorrow — list picker. */
+export async function sendDatePicker(lead: Lead, bodyText: string, dateKeys: string[]) {
+  const rows: ListRow[] = dateKeys.slice(0, 10).map((key) => ({
+    id: ACTION.date(key),
+    title: waTitle(formatDateRowTitle(key), 24),
+  }));
+  return sendListMessage(lead, {
     bodyText,
-    "Pay now",
-    payUrl,
-  );
+    buttonLabel: "Choose Date",
+    sectionTitle: "Available dates",
+    rows,
+  });
+}
+
+/** Fixed time slots for a chosen date. */
+export async function sendTimeSlotPicker(
+  lead: Lead,
+  bodyText: string,
+  slots: { hhmm: string; label: string }[],
+) {
+  const rows: ListRow[] = slots.slice(0, 10).map((s) => ({
+    id: ACTION.timeslot(s.hhmm),
+    title: waTitle(s.label, 24),
+  }));
+  return sendListMessage(lead, {
+    bodyText,
+    buttonLabel: "Choose Slot",
+    sectionTitle: "Available slots",
+    rows,
+  });
 }
 
 export type SlotOption = {

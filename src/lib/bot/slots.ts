@@ -1,10 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { config } from "@/lib/config";
-import { formatSlotWhen, t } from "@/lib/i18n/messages";
+import { formatSlotWhen, formatTimeLabel, t } from "@/lib/i18n/messages";
 import type { Lead } from "@prisma/client";
 import { createRazorpayOrder, hasRazorpayKeys } from "@/lib/payments/razorpay";
 import { payUrl } from "@/lib/payments/tokens";
 import { markEnsureOpenSlotsDone, shouldRunEnsureOpenSlots } from "@/lib/bot/slot-cache";
+import { formatDateLong } from "@/lib/bot/booking-dates";
+import { toDateKey, SLOT_TZ } from "@/lib/bot/calendar";
 
 const MIN_OPEN_FUTURE_SLOTS = 6;
 
@@ -252,9 +254,10 @@ export async function holdSeatAndCreatePayment(lead: Lead, slotId: string) {
   });
 
   const copy = t(lead.locale);
+  const dateKey = toDateKey(enrollment.slot.startsAt, enrollment.slot.timezone || SLOT_TZ);
   const text = copy.seatHeld(
-    enrollment.slot.title,
-    formatSlotWhen(enrollment.slot.startsAt, lead.locale, enrollment.slot.timezone),
+    formatDateLong(dateKey),
+    formatTimeLabel(enrollment.slot.startsAt, enrollment.slot.timezone || SLOT_TZ),
     config.seatHoldMinutes,
   );
 

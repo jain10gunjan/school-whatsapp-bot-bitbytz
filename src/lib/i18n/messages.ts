@@ -5,8 +5,8 @@ import { formatInrFromPaise } from "@/lib/utils";
 const price = () => formatInrFromPaise(config.demoAmountPaise);
 
 /**
- * English-only bot copy.
- * Clean emoji UX on every step (welcome → details → calendar → pay → reminders).
+ * English-only bot copy — Demo Class Booking flow.
+ * welcome (Yes/No) → name+city → date → slot → pay → confirm
  */
 export const messages = {
   en: {
@@ -14,89 +14,112 @@ export const messages = {
       [
         `👋 *Welcome to ${config.appName}!*`,
         ``,
-        `🎓 Join our *${price()} Live Demo Class* and learn practical banking & personal finance — live, simple, and useful.`,
+        `🎓 Our demo class fee is *${price()}*.`,
         ``,
-        `✨ *What you get*`,
-        `📌 Live expert session`,
-        `🗓️ Easy date & time booking`,
-        `💳 Instant seat confirmation after payment`,
-        `🔗 Class join link before the session`,
-        ``,
-        `👇 Let's get you enrolled in 4 quick steps.`,
+        `Are you interested in joining?`,
       ].join("\n"),
-    askNameLocation: [
-      `📝 *Step 1 — Your details*`,
+
+    declined: [
+      `👍 No problem, thank you for your time!`,
       ``,
-      `Please send your *full name* and *location* (city / area) like this:`,
+      `If you change your mind, just send us a *Hi* anytime.`,
+    ].join("\n"),
+
+    askNameCity: [
+      `✨ Great! Please send your *full name* and *city* like this:`,
       ``,
       `*Name*`,
-      `*Location*`,
+      `*City*`,
       ``,
       `📍 Example:`,
       `Rahul Sharma`,
-      `Indore, MP`,
-      ``,
-      `📌 Or type your name, then share your WhatsApp *location* pin 📍`,
+      `Bhopal`,
     ].join("\n"),
-    askNameLocationRetry: [
-      `⚠️ Almost there!`,
-      ``,
-      `📝 Please send *both* on separate lines:`,
+
+    askNameCityRetry: [
+      `⚠️ Please send *both* on separate lines:`,
       ``,
       `*Name*`,
-      `*Location* (city / area)`,
+      `*City*`,
       ``,
       `📍 Example:`,
       `Rahul Sharma`,
-      `Indore, MP`,
+      `Bhopal`,
     ].join("\n"),
-    askNameOnly: [
-      `📍 Location saved!`,
+
+    askCity: [
+      `✨ Great! Please tell us your *city*.`,
       ``,
-      `👤 Please send your *full name* now.`,
-      ``,
-      `Example: Rahul Sharma`,
+      `📍 Example: Bhopal`,
     ].join("\n"),
-    noSlots:
-      "📭 *No open seats right now.*\n\nReply *slots* again in a moment — new classes are added automatically. 🔄",
-    showSlots: (list: string) =>
-      `🗓️ *Upcoming Live Demo slots* (${price()}):\n\n${list}\n\n👉 Reply with the *number* of the slot you want.`,
-    invalidSlot: "⚠️ Please reply with a *valid slot number* from the list. 🔢",
-    seatHeld: (title: string, when: string, minutes: number) =>
+
+    askCityRetry: [
+      `⚠️ Please enter a valid city name.`,
+      ``,
+      `📍 Example: Bhopal`,
+    ].join("\n"),
+
+    askDate: [
+      `🙏 Thank you! Please select a *date* for your demo class.`,
+    ].join("\n"),
+
+    askSlot: (dateLabel: string) =>
       [
-        `✅ *Step 3 — Schedule confirmed!*`,
-        ``,
-        `📌 *${title}*`,
-        `📅 ${when}`,
-        ``,
-        `💳 *Step 4 — Payment*`,
-        `Pay ${price()} to lock your seat.`,
-        `⏳ Hold expires in ${minutes} minutes.`,
-        ``,
-        `👇 Tap *Pay now* below.`,
+        `🗓️ Got it! Now please select a *time slot* for *${dateLabel}*.`,
       ].join("\n"),
+
+    seatHeld: (dateLabel: string, timeLabel: string, minutes: number) =>
+      [
+        `💳 Almost done! Please pay *${price()}* to confirm your demo class booking.`,
+        ``,
+        `📅 Date: *${dateLabel}*`,
+        `⏰ Time: *${timeLabel}*`,
+        ``,
+        `⏳ Slot held for ${minutes} minutes.`,
+        ``,
+        `👇 Tap *Pay ${price()}* below.`,
+      ].join("\n"),
+
     paymentPending: () =>
       [
-        `⏳ *Seat still on hold*`,
+        `⏳ It looks like your payment is still pending.`,
         ``,
-        `💳 Pay ${price()} to confirm your booking.`,
+        `Your slot is held for a few more minutes.`,
+        `Please complete the payment to confirm your booking.`,
         ``,
-        `👇 Tap *Pay now* below.`,
+        `👇 Tap *Pay ${price()}* below.`,
       ].join("\n"),
-    paymentSuccess: (title: string, when: string) =>
+
+    paymentSuccess: (name: string, city: string, dateLabel: string, timeLabel: string) =>
       [
-        `🎉 *Payment successful!*`,
-        `✅ You're enrolled.`,
+        `✅ *Payment received. Your demo class is confirmed!*`,
         ``,
-        `📌 *${title}*`,
-        `📅 ${when}`,
+        `👤 Name: *${name || "—"}*`,
+        `📍 City: *${city || "—"}*`,
+        `📅 Date: *${dateLabel}*`,
+        `⏰ Time: *${timeLabel}*`,
+        `💰 Amount paid: *${price()}*`,
         ``,
-        `🔔 Our team will share the class join link before the session.`,
-        ``,
-        `➕ Want another demo? Reply *slots*.`,
+        `🙌 We look forward to seeing you. For any help, reply to this chat.`,
       ].join("\n"),
-    paymentFailed: "❌ *Payment failed or expired.*\n\n🔄 Reply *slots* to pick another seat.",
-    holdExpired: "⌛ *Seat hold expired.*\n\n🔄 Reply *slots* to see open demos again.",
+
+    paymentFailed: "❌ *Payment failed or expired.*\n\n🔄 Send *Hi* to book again.",
+
+    holdExpired: [
+      `⌛ Your slot has been released because the payment was not completed.`,
+      ``,
+      `Send *Hi* to book again.`,
+    ].join("\n"),
+
+    unexpectedInput:
+      '😕 Sorry, I didn\'t get that. Please use the buttons above, or send *Hi* to start again.',
+
+    noSlots:
+      "📭 *No open seats right now.*\n\nSend *Hi* again in a moment — new classes are added automatically. 🔄",
+
+    showSlots: (list: string) => `🗓️ *Upcoming slots*:\n\n${list}`,
+    invalidSlot: "⚠️ Please pick a valid option from the list.",
+
     classReminder: (title: string, when: string, joinUrl?: string | null) =>
       joinUrl
         ? [
@@ -114,6 +137,7 @@ export const messages = {
             ``,
             `🔗 Join link will be shared by our team shortly.`,
           ].join("\n"),
+
     reminder10min: (title: string, when: string, joinUrl?: string | null) =>
       joinUrl
         ? [
@@ -131,6 +155,7 @@ export const messages = {
             ``,
             `🔗 Please wait for the join link from our team.`,
           ].join("\n"),
+
     meetLink: (title: string, when: string, joinUrl: string) =>
       [
         `🔗 *Your class join link*`,
@@ -141,15 +166,17 @@ export const messages = {
         ``,
         `🙌 See you in the session!`,
       ].join("\n"),
+
     help: [
       `ℹ️ *Commands*`,
-      `🗓️ *slots* / *calendar* — pick a day & time`,
+      `👋 *hi* — start booking`,
       `📋 *status* — your bookings`,
       `🔄 *restart* — start over`,
       `🤝 *referral* — your share code`,
       `ℹ️ *help* — this message`,
     ].join("\n"),
-    statusNone: "📋 No active enrollment yet.\n\n🗓️ Reply *slots* to begin.",
+
+    statusNone: "📋 No active enrollment yet.\n\n👋 Send *Hi* to begin.",
     statusHeld: (title: string, when: string, link?: string | null) =>
       [
         `⏳ *Status: seat held*`,
@@ -177,18 +204,9 @@ export const messages = {
     thanksAttendance: "🙏 *Thanks for attending!*\n\n📲 Watch WhatsApp for next steps.",
     alreadyBooked: (bookings: string) => `✅ *Already booked*\n\n${bookings}`,
     bookAnotherPrompt: (list: string) =>
-      [
-        `➕ *Want to book another demo?*`,
-        ``,
-        `🗓️ Open seats:`,
-        ``,
-        list,
-        ``,
-        `👉 Reply with the *number* to book another.`,
-        `🔄 Or reply *menu* to start again.`,
-      ].join("\n"),
+      [`➕ *Want to book another demo?*`, ``, list, ``, `Send *Hi* to book again.`].join("\n"),
     noMoreSlots:
-      "📭 No *other* demo seats are open right now (you may already hold the ones listed above).\n\n🔄 Reply *slots* soon — new times are added automatically — or ask the team in chat. 💬",
+      "📭 No other demo seats are open right now.\n\nSend *Hi* soon to try again. 💬",
   },
 } as const;
 
@@ -206,6 +224,15 @@ export function formatSlotWhen(date: Date, _locale?: Locale | string, timeZone =
     month: "short",
     hour: "numeric",
     minute: "2-digit",
+    timeZone,
+  }).format(date);
+}
+
+export function formatTimeLabel(date: Date, timeZone = "Asia/Kolkata") {
+  return new Intl.DateTimeFormat("en-IN", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
     timeZone,
   }).format(date);
 }
