@@ -1,30 +1,29 @@
 import { config as loadEnv } from "dotenv";
-loadEnv({ path: ".env.local" });
+import { resolve } from "path";
+import { createClient } from "@supabase/supabase-js";
+
+loadEnv({ path: resolve(process.cwd(), ".env.local") });
 loadEnv();
 
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+  auth: { persistSession: false },
+});
 
 async function main() {
-  const now = new Date();
-  const all = await prisma.demoSlot.findMany({ orderBy: { startsAt: "asc" } });
-  console.log("now", now.toISOString());
+  const { data: all } = await sb.from("DemoSlot").select("*").order("startsAt", { ascending: true });
   console.log(
-    all.map((s) => ({
+    (all || []).map((s) => ({
       id: s.id,
       title: s.title,
-      startsAt: s.startsAt.toISOString(),
-      future: s.startsAt > now,
-      isActive: s.isActive,
+      startsAt: s.startsAt,
       held: s.heldCount,
       paid: s.paidCount,
-      capacity: s.capacity,
-      open: s.isActive && s.startsAt > now && s.heldCount + s.paidCount < s.capacity,
+      active: s.isActive,
     })),
   );
 }
 
-main()
-  .catch(console.error)
-  .finally(() => prisma.$disconnect());
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

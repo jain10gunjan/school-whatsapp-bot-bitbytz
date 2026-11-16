@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 const patchSchema = z.object({
   title: z.string().min(3).max(120).optional(),
@@ -27,25 +29,32 @@ export async function PATCH(req: Request, { params }: Params) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
-  const existing = await prisma.demoSlot.findUnique({ where: { id } });
+  const { data: existing } = await supabase.from(T.DemoSlot).select("id").eq("id", id).maybeSingle();
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
   const data = parsed.data;
-  const slot = await prisma.demoSlot.update({
-    where: { id },
-    data: {
-      ...(data.title !== undefined ? { title: data.title } : {}),
-      ...(data.startsAt !== undefined ? { startsAt: new Date(data.startsAt) } : {}),
-      ...(data.endsAt !== undefined ? { endsAt: new Date(data.endsAt) } : {}),
-      ...(data.capacity !== undefined ? { capacity: data.capacity } : {}),
-      ...(data.joinUrl !== undefined ? { joinUrl: data.joinUrl } : {}),
-      ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
-    },
-  });
+  const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+  if (data.title !== undefined) patch.title = data.title;
+  if (data.startsAt !== undefined) patch.startsAt = data.startsAt;
+  if (data.endsAt !== undefined) patch.endsAt = data.endsAt;
+  if (data.capacity !== undefined) patch.capacity = data.capacity;
+  if (data.joinUrl !== undefined) patch.joinUrl = data.joinUrl;
+  if (data.isActive !== undefined) patch.isActive = data.isActive;
 
-  return NextResponse.json({ slot });
+  const { data: row, error } = await supabase
+    .from(T.DemoSlot)
+    .update(patch)
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error || !row) {
+    return NextResponse.json({ error: error?.message || "update_failed" }, { status: 500 });
+  }
+
+  return NextResponse.json({ slot: mapDemoSlot(row as Record<string, unknown>) });
 }
 
 export async function DELETE(_req: Request, { params }: Params) {
@@ -56,23 +65,29 @@ export async function DELETE(_req: Request, { params }: Params) {
   }
 
   const { id } = await params;
-  const existing = await prisma.demoSlot.findUnique({
-    where: { id },
-    include: { _count: { select: { enrollments: true } } },
-  });
+  const { data: existing } = await supabase.from(T.DemoSlot).select("id").eq("id", id).maybeSingle();
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  if (existing._count.enrollments > 0) {
-    // Soft-disable instead of hard delete when bookings exist
-    const slot = await prisma.demoSlot.update({
-      where: { id },
-      data: { isActive: false },
+  const { count } = await supabase
+    .from(T.Enrollment)
+    .select("id", { count: "exact", head: true })
+    .eq("slotId", id);
+
+  if ((count || 0) > 0) {
+    const { data: slot } = await supabase
+      .from(T.DemoSlot)
+      .update({ isActive: false, updatedAt: new Date().toISOString() })
+      .eq("id", id)
+      .select("*")
+      .single();
+    return NextResponse.json({
+      slot: slot ? mapDemoSlot(slot as Record<string, unknown>) : null,
+      softDeleted: true,
     });
-    return NextResponse.json({ slot, softDeleted: true });
   }
 
-  await prisma.demoSlot.delete({ where: { id } });
+  await supabase.from(T.DemoSlot).delete().eq("id", id);
   return NextResponse.json({ ok: true });
 }

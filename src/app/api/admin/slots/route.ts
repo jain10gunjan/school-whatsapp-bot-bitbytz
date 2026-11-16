@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
+import { T } from "@/lib/db/tables";
+import { newId } from "@/lib/db/ids";
+import { mapDemoSlot } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 const schema = z.object({
   title: z.string().min(3).max(120),
@@ -18,7 +21,8 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const slots = await prisma.demoSlot.findMany({ orderBy: { startsAt: "asc" } });
+  const { data } = await supabase.from(T.DemoSlot).select("*").order("startsAt", { ascending: true });
+  const slots = (data || []).map((r) => mapDemoSlot(r as Record<string, unknown>));
   return NextResponse.json({ slots });
 }
 
@@ -34,15 +38,29 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const slot = await prisma.demoSlot.create({
-    data: {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from(T.DemoSlot)
+    .insert({
+      id: newId(),
       title: parsed.data.title,
-      startsAt: new Date(parsed.data.startsAt),
-      endsAt: new Date(parsed.data.endsAt),
+      startsAt: parsed.data.startsAt,
+      endsAt: parsed.data.endsAt,
       capacity: parsed.data.capacity,
       joinUrl: parsed.data.joinUrl || null,
-    },
-  });
+      heldCount: 0,
+      paidCount: 0,
+      isActive: true,
+      timezone: "Asia/Kolkata",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    .select("*")
+    .single();
 
-  return NextResponse.json({ slot }, { status: 201 });
+  if (error || !data) {
+    return NextResponse.json({ error: error?.message || "create_failed" }, { status: 500 });
+  }
+
+  return NextResponse.json({ slot: mapDemoSlot(data as Record<string, unknown>) }, { status: 201 });
 }

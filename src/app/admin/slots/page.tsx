@@ -1,15 +1,18 @@
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
 import { SlotForm } from "@/components/slot-form";
 import { SlotAdminRow } from "@/components/slot-admin-row";
 import { AdminSlotCalendar } from "@/components/admin-slot-calendar";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function SlotsPage() {
   await requireAdminPage();
 
-  const slots = await prisma.demoSlot.findMany({ orderBy: { startsAt: "asc" } });
+  const { data } = await supabase.from(T.DemoSlot).select("*").order("startsAt", { ascending: true });
+  const slots = (data || []).map((r) => mapDemoSlot(r as Record<string, unknown>));
 
   return (
     <div className="space-y-6">

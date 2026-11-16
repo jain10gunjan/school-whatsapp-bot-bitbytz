@@ -1,9 +1,11 @@
-import { prisma } from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { expireHolds } from "@/lib/bot/slots";
 import { replyToLead, sendTemplate } from "@/lib/whatsapp/client";
 import { sendPaymentButtons } from "@/lib/whatsapp/interactive";
 import { formatSlotWhen, t } from "@/lib/i18n/messages";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot, mapEnrollment, mapLead, mapPayment } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export async function runExpireHoldsJob() {
   const expired = await expireHolds();
@@ -15,55 +17,63 @@ export async function runExpireHoldsJob() {
 }
 
 export async function runPaymentRemindersJob() {
-  const cutoff = new Date(Date.now() - 5 * 60 * 1000);
-  const enrollments = await prisma.enrollment.findMany({
-    where: {
-      status: "pending_payment",
-      paymentReminders: { lt: 2 },
-      createdAt: { lt: cutoff },
-      holdExpiresAt: { gt: new Date() },
-    },
-    include: {
-      lead: true,
-      payments: { where: { status: "pending" }, orderBy: { createdAt: "desc" }, take: 1 },
-      slot: true,
-    },
-    take: 50,
-  });
+  const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const nowIso = new Date().toISOString();
+
+  const { data: rows } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), payments:Payment(*), slot:DemoSlot(*)")
+    .eq("status", "pending_payment")
+    .lt("paymentReminders", 2)
+    .lt("createdAt", cutoff)
+    .gt("holdExpiresAt", nowIso)
+    .limit(50);
 
   let sent = 0;
-  for (const enrollment of enrollments) {
-    const link = enrollment.payments[0]?.paymentLinkUrl;
+  for (const row of rows || []) {
+    const r = row as Record<string, unknown>;
+    const enrollment = mapEnrollment(r);
+    const lead = mapLead(r.lead as Record<string, unknown>);
+    const payments = Array.isArray(r.payments)
+      ? (r.payments as Record<string, unknown>[])
+          .map(mapPayment)
+          .filter((p) => p.status === "pending")
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      : [];
+    const link = payments[0]?.paymentLinkUrl;
     if (!link) continue;
-    const copy = t(enrollment.lead.locale);
+
+    const copy = t(lead.locale);
     const text = copy.paymentPending();
 
-    // Prefer clickable Pay now (no raw URL). Template/text only if CTA fails.
-    const cta = await sendPaymentButtons(enrollment.lead, text, link);
+    const cta = await sendPaymentButtons(lead, text, link);
     if (!cta.ok) {
       await sendTemplate(
-        enrollment.lead.waId,
+        lead.waId,
         config.templates.paymentReminder,
         config.templates.language,
         [
           {
             type: "body",
             parameters: [
-              { type: "text", text: enrollment.lead.name || "Guest" },
+              { type: "text", text: lead.name || "Guest" },
               { type: "text", text: link },
             ],
           },
         ],
-        enrollment.lead.id,
+        lead.id,
       ).catch(async () => {
-        await replyToLead(enrollment.lead, `${text}\n\n${link}`);
+        await replyToLead(lead, `${text}\n\n${link}`);
       });
     }
 
-    await prisma.enrollment.update({
-      where: { id: enrollment.id },
-      data: { paymentReminders: { increment: 1 } },
-    });
+    await supabase
+      .from(T.Enrollment)
+      .update({
+        paymentReminders: enrollment.paymentReminders + 1,
+        updatedAt: new Date().toISOString(),
+      })
+      .eq("id", enrollment.id);
     sent += 1;
   }
 
@@ -71,61 +81,61 @@ export async function runPaymentRemindersJob() {
 }
 
 export async function runClassRemindersJob() {
-  // Auto-send ~10 minutes before class (8–12 min window for cron tick tolerance).
   const now = new Date();
-  const windowStart = new Date(now.getTime() + 8 * 60 * 1000);
-  const windowEnd = new Date(now.getTime() + 12 * 60 * 1000);
+  const windowStart = new Date(now.getTime() + 8 * 60 * 1000).toISOString();
+  const windowEnd = new Date(now.getTime() + 12 * 60 * 1000).toISOString();
 
-  const enrollments = await prisma.enrollment.findMany({
-    where: {
-      status: "paid",
-      classReminders: { lt: 1 },
-      slot: {
-        startsAt: { gt: windowStart, lte: windowEnd },
-      },
-    },
-    include: { lead: true, slot: true },
-    take: 100,
-  });
+  const { data: rows } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), slot:DemoSlot(*)")
+    .eq("status", "paid")
+    .lt("classReminders", 1)
+    .limit(100);
 
   let sent = 0;
-  for (const enrollment of enrollments) {
-    const when = formatSlotWhen(enrollment.slot.startsAt, enrollment.lead.locale, enrollment.slot.timezone);
-    // Never auto-send the default demo URL — only an admin-set slot joinUrl.
-    const joinUrl = enrollment.slot.joinUrl?.trim() || null;
-    const copy = t(enrollment.lead.locale);
-    const text = copy.reminder10min(enrollment.slot.title, when, joinUrl);
+  for (const row of rows || []) {
+    const r = row as Record<string, unknown>;
+    const enrollment = mapEnrollment(r);
+    const lead = mapLead(r.lead as Record<string, unknown>);
+    const slot = mapDemoSlot(r.slot as Record<string, unknown>);
+    const starts = slot.startsAt.toISOString();
+    if (starts <= windowStart || starts > windowEnd) continue;
 
-    // Prefer session text so we don't force a placeholder link into templates.
-    await replyToLead(enrollment.lead, text).catch(async () => {
+    const when = formatSlotWhen(slot.startsAt, lead.locale, slot.timezone);
+    const joinUrl = slot.joinUrl?.trim() || null;
+    const copy = t(lead.locale);
+    const text = copy.reminder10min(slot.title, when, joinUrl);
+
+    await replyToLead(lead, text).catch(async () => {
       if (!joinUrl) return;
       await sendTemplate(
-        enrollment.lead.waId,
+        lead.waId,
         config.templates.classReminder,
         config.templates.language,
         [
           {
             type: "body",
             parameters: [
-              { type: "text", text: enrollment.lead.name || "Guest" },
-              { type: "text", text: enrollment.slot.title },
+              { type: "text", text: lead.name || "Guest" },
+              { type: "text", text: slot.title },
               { type: "text", text: when },
               { type: "text", text: joinUrl },
             ],
           },
         ],
-        enrollment.lead.id,
+        lead.id,
       );
     });
 
-    await prisma.enrollment.update({
-      where: { id: enrollment.id },
-      data: { classReminders: { increment: 1 } },
-    });
-    await prisma.lead.update({
-      where: { id: enrollment.leadId },
-      data: { botState: "REMINDER_SENT" },
-    });
+    const nowIso = new Date().toISOString();
+    await supabase
+      .from(T.Enrollment)
+      .update({ classReminders: enrollment.classReminders + 1, updatedAt: nowIso })
+      .eq("id", enrollment.id);
+    await supabase
+      .from(T.Lead)
+      .update({ botState: "REMINDER_SENT", updatedAt: nowIso })
+      .eq("id", enrollment.leadId);
     sent += 1;
   }
 

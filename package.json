@@ -4,19 +4,16 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
-    "build": "prisma generate && next build",
+    "build": "next build",
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:generate": "prisma generate",
-    "db:push": "prisma db push",
-    "db:migrate": "prisma migrate dev",
-    "db:seed": "prisma db seed",
-    "postinstall": "prisma generate"
+    "db:seed": "tsx scripts/seed.ts"
   },
   "dependencies": {
-    "@prisma/client": "^6.16.2",
+    "@paralleldrive/cuid2": "^3.3.0",
+    "@supabase/supabase-js": "^2.119.0",
     "bcryptjs": "^3.0.2",
     "clsx": "^2.1.1",
     "dotenv": "^18.0.9",
@@ -39,13 +36,9 @@
     "@types/react-dom": "^19.1.9",
     "eslint": "^9.36.0",
     "eslint-config-next": "^15.5.4",
-    "prisma": "^6.16.2",
     "tailwindcss": "^4.1.13",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
   }
 }

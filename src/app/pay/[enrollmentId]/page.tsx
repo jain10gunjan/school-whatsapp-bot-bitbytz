@@ -1,9 +1,11 @@
 import { notFound } from "next/navigation";
-import { prisma } from "@/lib/prisma";
 import { verifyPayToken } from "@/lib/payments/tokens";
 import { getRazorpayPublicKey, hasRazorpayKeys } from "@/lib/payments/razorpay";
 import { RazorpayCheckout } from "@/components/razorpay-checkout";
 import { formatInrFromPaise } from "@/lib/utils";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot, mapEnrollment, mapLead, mapPayment } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -28,15 +30,24 @@ export default async function PayPage({
     );
   }
 
-  const enrollment = await prisma.enrollment.findUnique({
-    where: { id: enrollmentId },
-    include: {
-      lead: true,
-      slot: true,
-      payments: { orderBy: { createdAt: "desc" }, take: 1 },
-    },
-  });
-  if (!enrollment) notFound();
+  const { data } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), slot:DemoSlot(*), payments:Payment(*)")
+    .eq("id", enrollmentId)
+    .maybeSingle();
+  if (!data) notFound();
+
+  const r = data as Record<string, unknown>;
+  const enrollment = {
+    ...mapEnrollment(r),
+    lead: mapLead(r.lead as Record<string, unknown>),
+    slot: mapDemoSlot(r.slot as Record<string, unknown>),
+    payments: Array.isArray(r.payments)
+      ? (r.payments as Record<string, unknown>[])
+          .map(mapPayment)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      : [],
+  };
 
   const payment = enrollment.payments[0];
   const alreadyPaid = enrollment.status === "paid" || payment?.status === "paid" || paid === "1";

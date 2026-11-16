@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
 import { payUrl } from "@/lib/payments/tokens";
+import { T } from "@/lib/db/tables";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export default async function DevPayRedirectPage({
     );
   }
 
-  const enrollment = await prisma.enrollment.findUnique({ where: { id: ref } });
+  const { data: enrollment } = await supabase.from(T.Enrollment).select("id").eq("id", ref).maybeSingle();
   if (!enrollment) {
     return (
       <main className="mx-auto max-w-lg px-6 py-16">

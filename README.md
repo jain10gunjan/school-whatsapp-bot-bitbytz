@@ -46,29 +46,25 @@ Seat hold default: **15 minutes**. Amount default: **₹99** (`9900` paise).
 
 ## Setup
 
-### 1. Supabase Postgres
+### 1. Supabase (HTTPS API)
 
-This app uses **Prisma on Supabase Postgres** (not Supabase Auth / JS client).
+This app uses **`@supabase/supabase-js` with the service role key** over HTTPS (not Prisma / not Postgres TCP). That works on Coolify without joining the DB Docker network.
 
-1. Open [Supabase](https://supabase.com/dashboard) → your project → **Settings → Database**.
-2. Copy connection strings into `.env.local`:
-   - **`DATABASE_URL`** — **Transaction** pooler (port `6543`, user often `postgres.<project-ref>`). Append `?pgbouncer=true&connection_limit=1`.
-   - **`DIRECT_URL`** — **Direct** connection (port `5432`, host `db.<project-ref>.supabase.co`). Append `?sslmode=require`.
-3. Replace the password with the database password (reset it in the same settings page if needed). URL-encode special characters.
+1. Set in `.env.local` / Coolify:
+   - **`NEXT_PUBLIC_SUPABASE_URL`** — e.g. `https://db.10tracker.com`
+   - **`SUPABASE_SERVICE_ROLE_KEY`** — service_role JWT (server only)
+2. Ensure tables already exist in `public` (from prior Prisma push) or create them from [`prisma/schema.prisma`](prisma/schema.prisma) once.
+3. Run the atomic RPCs once in the Supabase SQL editor: [`supabase/rpc.sql`](supabase/rpc.sql)
 
 ```bash
 cp .env.example .env.local
-# Put DATABASE_URL + DIRECT_URL in BOTH .env (Prisma CLI) and .env.local (Next.js)
 npm install
-npx prisma db push
 npm run db:seed
 ```
 
-Prisma only loads **`.env`**, not `.env.local`. Keep `DATABASE_URL` and `DIRECT_URL` in sync in both files.
-
 Seed admin: `admin` / `qwerty@123` (changeable in Admin → Settings)
 
-Prisma creates tables in the `public` schema. You do **not** need Supabase RLS for the admin/bot server paths (they use the DB password / service connection).
+Coolify production needs **only** the Supabase URL + service role (plus WhatsApp/Razorpay). No `DATABASE_URL` required.
 
 ### 2. Meta WhatsApp Cloud API
 

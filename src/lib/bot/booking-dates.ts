@@ -1,6 +1,9 @@
 import { addDaysKey, toDateKey, dayBoundsIst, SLOT_TZ } from "@/lib/bot/calendar";
 import { DEMO_TIME_SLOTS } from "@/lib/bot/actions";
-import { prisma } from "@/lib/prisma";
+import { T } from "@/lib/db/tables";
+import { newId } from "@/lib/db/ids";
+import { mapDemoSlot } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 import { config } from "@/lib/config";
 
 const DATE_RANGE_DAYS = 7;
@@ -46,7 +49,6 @@ function slotStartsAt(dateKey: string, hour: number, minute: number): Date {
 
 /**
  * Find or create a DemoSlot for the chosen date + fixed time (IST).
- * Keeps admin calendar / capacity in sync with the simple booking flow.
  */
 export async function findOrCreateSlotForChoice(dateKey: string, hhmm: string) {
   const spec = DEMO_TIME_SLOTS.find((s) => s.hhmm === hhmm);
@@ -55,33 +57,44 @@ export async function findOrCreateSlotForChoice(dateKey: string, hhmm: string) {
   const startsAt = slotStartsAt(dateKey, spec.hour, spec.minute);
   if (startsAt <= new Date()) throw new Error("SLOT_STARTED");
 
-  const windowStart = new Date(startsAt.getTime() - 30 * 60 * 1000);
-  const windowEnd = new Date(startsAt.getTime() + 30 * 60 * 1000);
+  const windowStart = new Date(startsAt.getTime() - 30 * 60 * 1000).toISOString();
+  const windowEnd = new Date(startsAt.getTime() + 30 * 60 * 1000).toISOString();
 
-  const existing = await prisma.demoSlot.findFirst({
-    where: {
-      startsAt: { gte: windowStart, lte: windowEnd },
-      isActive: true,
-    },
-    orderBy: { startsAt: "asc" },
-  });
+  const { data: existing } = await supabase
+    .from(T.DemoSlot)
+    .select("*")
+    .eq("isActive", true)
+    .gte("startsAt", windowStart)
+    .lte("startsAt", windowEnd)
+    .order("startsAt", { ascending: true })
+    .limit(1)
+    .maybeSingle();
 
-  if (existing) return existing;
+  if (existing) return mapDemoSlot(existing as Record<string, unknown>);
 
   const endsAt = new Date(startsAt.getTime() + 60 * 60 * 1000);
-  return prisma.demoSlot.create({
-    data: {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from(T.DemoSlot)
+    .insert({
+      id: newId(),
       title: `Live Demo — ${spec.label}`,
-      startsAt,
-      endsAt,
+      startsAt: startsAt.toISOString(),
+      endsAt: endsAt.toISOString(),
       capacity: 1,
       heldCount: 0,
       paidCount: 0,
       joinUrl: config.demoJoinUrl || null,
       isActive: true,
       timezone: SLOT_TZ,
-    },
-  });
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    .select("*")
+    .single();
+
+  if (error || !data) throw new Error(error?.message || "slot_create_failed");
+  return mapDemoSlot(data as Record<string, unknown>);
 }
 
 export { DATE_RANGE_DAYS };

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
+import { T } from "@/lib/db/tables";
+import { mapReferralReward } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 const schema = z.object({
   status: z.enum(["approved", "paid", "rejected"]),
@@ -21,13 +23,20 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
-  const reward = await prisma.referralReward.update({
-    where: { id },
-    data: {
+  const { data, error } = await supabase
+    .from(T.ReferralReward)
+    .update({
       status: parsed.data.status,
       note: parsed.data.note,
-    },
-  });
+      updatedAt: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .select("*")
+    .single();
 
-  return NextResponse.json({ reward });
+  if (error || !data) {
+    return NextResponse.json({ error: error?.message || "update_failed" }, { status: 500 });
+  }
+
+  return NextResponse.json({ reward: mapReferralReward(data as Record<string, unknown>) });
 }

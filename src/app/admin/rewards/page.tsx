@@ -1,18 +1,34 @@
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
 import { RewardActions } from "@/components/reward-actions";
 import { formatInrFromPaise } from "@/lib/utils";
+import { T } from "@/lib/db/tables";
+import { mapLead, mapReferralReward } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function RewardsPage() {
   await requireAdminPage();
 
-  const rewards = await prisma.referralReward.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { earner: true, sourceLead: true },
-  });
+  const { data: plain } = await supabase
+    .from(T.ReferralReward)
+    .select("*")
+    .order("createdAt", { ascending: false })
+    .limit(100);
+
+  const rewards = [];
+  for (const row of plain || []) {
+    const reward = mapReferralReward(row as Record<string, unknown>);
+    const [{ data: earner }, { data: source }] = await Promise.all([
+      supabase.from(T.Lead).select("*").eq("id", reward.earnerLeadId).maybeSingle(),
+      supabase.from(T.Lead).select("*").eq("id", reward.sourceLeadId).maybeSingle(),
+    ]);
+    rewards.push({
+      ...reward,
+      earner: earner ? mapLead(earner as Record<string, unknown>) : null,
+      sourceLead: source ? mapLead(source as Record<string, unknown>) : null,
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -34,8 +50,8 @@ export default async function RewardsPage() {
           <tbody>
             {rewards.map((r) => (
               <tr key={r.id}>
-                <td className="font-medium">{r.earner.name || r.earner.waId}</td>
-                <td>{r.sourceLead.name || r.sourceLead.waId}</td>
+                <td className="font-medium">{r.earner?.name || r.earner?.waId || r.earnerLeadId}</td>
+                <td>{r.sourceLead?.name || r.sourceLead?.waId || r.sourceLeadId}</td>
                 <td>{formatInrFromPaise(r.amountPaise)}</td>
                 <td>
                   <span className="rounded-md bg-[var(--bg)] px-2 py-0.5 text-xs font-medium text-[var(--primary)]">

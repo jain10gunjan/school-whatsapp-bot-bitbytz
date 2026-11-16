@@ -1,7 +1,10 @@
-import { prisma } from "@/lib/prisma";
 import { config } from "@/lib/config";
 import { formatSlotWhen, formatTimeLabel, t } from "@/lib/i18n/messages";
-import type { Lead } from "@prisma/client";
+import type { DemoSlot, Enrollment, Lead, Payment } from "@/lib/db/types";
+import { mapDemoSlot, mapEnrollment, mapLead, mapPayment } from "@/lib/db/types";
+import { T } from "@/lib/db/tables";
+import { newId } from "@/lib/db/ids";
+import { supabase } from "@/lib/supabase/server";
 import { createRazorpayOrder, hasRazorpayKeys } from "@/lib/payments/razorpay";
 import { payUrl } from "@/lib/payments/tokens";
 import { markEnsureOpenSlotsDone, shouldRunEnsureOpenSlots } from "@/lib/bot/slot-cache";
@@ -14,36 +17,34 @@ function isSeatOpen(s: { heldCount: number; paidCount: number; capacity: number 
   return Math.max(0, s.heldCount) + s.paidCount < s.capacity;
 }
 
-/**
- * Keep a healthy calendar of bookable seats.
- * Throttled: heavy maintain work at most once per minute per process.
- */
+function rpcCode(error: { message?: string } | null): string | null {
+  const msg = error?.message || "";
+  for (const code of ["SLOT_UNAVAILABLE", "SLOT_FULL", "SLOT_STARTED", "ALREADY_BOOKED_SLOT"]) {
+    if (msg.includes(code)) return code;
+  }
+  return null;
+}
+
 export async function ensureOpenSlots(force = false) {
   if (!shouldRunEnsureOpenSlots(force)) return;
 
   const now = new Date();
+  const nowIso = now.toISOString();
 
-  // One query: future open capacity estimate without per-slot reconcile on the hot path
-  const [pastResult, future] = await Promise.all([
-    prisma.demoSlot.updateMany({
-      where: { isActive: true, startsAt: { lte: now } },
-      data: { isActive: false },
-    }),
-    prisma.demoSlot.findMany({
-      where: { isActive: true, startsAt: { gt: now } },
-      orderBy: { startsAt: "asc" },
-      select: {
-        id: true,
-        startsAt: true,
-        heldCount: true,
-        paidCount: true,
-        capacity: true,
-      },
-    }),
-  ]);
+  await supabase
+    .from(T.DemoSlot)
+    .update({ isActive: false, updatedAt: nowIso })
+    .eq("isActive", true)
+    .lte("startsAt", nowIso);
 
-  void pastResult;
+  const { data: futureRows } = await supabase
+    .from(T.DemoSlot)
+    .select("id, startsAt, heldCount, paidCount, capacity")
+    .eq("isActive", true)
+    .gt("startsAt", nowIso)
+    .order("startsAt", { ascending: true });
 
+  const future = (futureRows || []).map((r) => mapDemoSlot(r as Record<string, unknown>));
   const openFuture = future.filter(isSeatOpen);
   if (openFuture.length >= MIN_OPEN_FUTURE_SLOTS) {
     markEnsureOpenSlotsDone();
@@ -58,16 +59,7 @@ export async function ensureOpenSlots(force = false) {
   const existingTimes = future.map((s) => s.startsAt.getTime());
   let created = 0;
   const need = MIN_OPEN_FUTURE_SLOTS - openFuture.length;
-  const toCreate: {
-    title: string;
-    startsAt: Date;
-    endsAt: Date;
-    capacity: number;
-    heldCount: number;
-    paidCount: number;
-    joinUrl: string | null;
-    isActive: boolean;
-  }[] = [];
+  const toCreate: Record<string, unknown>[] = [];
 
   for (let day = 1; day <= 21 && created < need; day += 1) {
     for (const plan of plans) {
@@ -85,14 +77,18 @@ export async function ensureOpenSlots(force = false) {
       endsAt.setHours(endsAt.getHours() + 1);
 
       toCreate.push({
+        id: newId(),
         title: plan.title,
-        startsAt,
-        endsAt,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
         capacity: 1,
         heldCount: 0,
         paidCount: 0,
         joinUrl: null,
         isActive: true,
+        timezone: SLOT_TZ,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       });
       existingTimes.push(startsAt.getTime());
       created += 1;
@@ -100,8 +96,9 @@ export async function ensureOpenSlots(force = false) {
   }
 
   if (toCreate.length) {
-    await prisma.demoSlot.createMany({ data: toCreate });
-    console.log("[slots] auto-created", toCreate.length, "future demo slots for calendar");
+    const { error } = await supabase.from(T.DemoSlot).insert(toCreate);
+    if (error) console.error("[slots] auto-create failed", error.message);
+    else console.log("[slots] auto-created", toCreate.length, "future demo slots for calendar");
   }
 
   markEnsureOpenSlotsDone();
@@ -109,16 +106,16 @@ export async function ensureOpenSlots(force = false) {
 
 export async function listOpenSlots(limit = 60) {
   await ensureOpenSlots();
-  const now = new Date();
-  const slots = await prisma.demoSlot.findMany({
-    where: {
-      isActive: true,
-      startsAt: { gt: now },
-    },
-    orderBy: { startsAt: "asc" },
-    take: Math.max(limit, 60),
-  });
+  const nowIso = new Date().toISOString();
+  const { data: rows } = await supabase
+    .from(T.DemoSlot)
+    .select("*")
+    .eq("isActive", true)
+    .gt("startsAt", nowIso)
+    .order("startsAt", { ascending: true })
+    .limit(Math.max(limit, 60));
 
+  const slots = (rows || []).map((r) => mapDemoSlot(r as Record<string, unknown>));
   const open = slots.filter(isSeatOpen).slice(0, limit);
   console.log("[slots] open=", open.length, "of", slots.length, "future active");
   return open;
@@ -134,90 +131,35 @@ export function formatSlotList(
 }
 
 export async function holdSeatAndCreatePayment(lead: Lead, slotId: string) {
-  const slot = await prisma.demoSlot.findUnique({ where: { id: slotId } });
-  if (!slot || !slot.isActive) {
-    throw new Error("SLOT_UNAVAILABLE");
-  }
-  if (Math.max(0, slot.heldCount) + slot.paidCount >= slot.capacity) {
-    throw new Error("SLOT_FULL");
-  }
-  if (slot.startsAt <= new Date()) {
-    throw new Error("SLOT_STARTED");
-  }
+  let enrollment: Enrollment & { slot: DemoSlot };
 
-  // Allow multiple paid bookings. Only one open hold/pending payment at a time.
-  const pending = await prisma.enrollment.findFirst({
-    where: {
-      leadId: lead.id,
-      status: { in: ["held", "pending_payment"] },
-    },
+  const { data, error } = await supabase.rpc("hold_seat_and_prepare_enrollment", {
+    p_lead_id: lead.id,
+    p_slot_id: slotId,
+    p_amount_paise: config.demoAmountPaise,
+    p_hold_minutes: config.seatHoldMinutes,
   });
 
-  const alreadyBookedSameSlot = await prisma.enrollment.findFirst({
-    where: {
-      leadId: lead.id,
-      slotId,
-      status: { in: ["paid", "attended"] },
-    },
-  });
-  if (alreadyBookedSameSlot) {
-    throw new Error("ALREADY_BOOKED_SLOT");
+  if (error) {
+    const code = rpcCode(error);
+    if (code) throw new Error(code);
+    // RPC not installed yet — sequential fallback (run supabase/rpc.sql for atomic holds)
+    console.warn("[slots] hold RPC unavailable, using fallback:", error.message);
+    enrollment = await holdSeatFallback(lead, slotId);
+  } else {
+    const payload = data as {
+      enrollment: Record<string, unknown>;
+      slot: Record<string, unknown>;
+    };
+    const enrollmentBase = mapEnrollment(payload.enrollment);
+    const slot = mapDemoSlot(payload.slot);
+    enrollment = { ...enrollmentBase, slot };
   }
-
-  const holdExpiresAt = new Date(Date.now() + config.seatHoldMinutes * 60 * 1000);
-
-  const enrollment = await prisma.$transaction(async (tx) => {
-    if (pending) {
-      await tx.enrollment.update({
-        where: { id: pending.id },
-        data: { status: "cancelled", cancelledAt: new Date() },
-      });
-      const prev = await tx.demoSlot.findUnique({ where: { id: pending.slotId } });
-      if (prev && prev.heldCount > 0) {
-        await tx.demoSlot.update({
-          where: { id: pending.slotId },
-          data: { heldCount: { decrement: 1 } },
-        });
-      }
-    }
-
-    const fresh = await tx.demoSlot.findUnique({ where: { id: slotId } });
-    if (!fresh || !fresh.isActive || fresh.startsAt <= new Date()) {
-      throw new Error("SLOT_UNAVAILABLE");
-    }
-    if (Math.max(0, fresh.heldCount) + fresh.paidCount >= fresh.capacity) {
-      throw new Error("SLOT_FULL");
-    }
-
-    const created = await tx.enrollment.create({
-      data: {
-        leadId: lead.id,
-        slotId,
-        status: "held",
-        holdExpiresAt,
-        amountPaise: config.demoAmountPaise,
-      },
-      include: { slot: true },
-    });
-
-    await tx.demoSlot.update({
-      where: { id: slotId },
-      data: { heldCount: { increment: 1 } },
-    });
-
-    await tx.lead.update({
-      where: { id: lead.id },
-      data: { botState: "SEAT_HELD" },
-    });
-
-    return created;
-  });
 
   if (!hasRazorpayKeys()) {
     throw new Error("RAZORPAY_KEYS_MISSING");
   }
 
-  // Checkout order only (skip hosted payment-link API — was adding ~1–2s per book)
   const order = await createRazorpayOrder({
     amountPaise: config.demoAmountPaise,
     receipt: enrollment.id,
@@ -229,35 +171,48 @@ export async function holdSeatAndCreatePayment(lead: Lead, slotId: string) {
   });
 
   const checkoutUrl = payUrl(enrollment.id, config.seatHoldMinutes);
-  const paymentLinkUrl = checkoutUrl;
+  const nowIso = new Date().toISOString();
 
-  const payment = await prisma.payment.create({
-    data: {
+  const { data: paymentRow, error: payErr } = await supabase
+    .from(T.Payment)
+    .insert({
+      id: newId(),
       leadId: lead.id,
       enrollmentId: enrollment.id,
       amountPaise: config.demoAmountPaise,
       status: "pending",
+      provider: "razorpay",
+      currency: "INR",
       razorpayOrderId: order.id,
-      paymentLinkUrl,
+      paymentLinkUrl: checkoutUrl,
       rawPayload: { orderId: order.id },
-    },
-  });
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    .select("*")
+    .single();
 
-  await prisma.enrollment.update({
-    where: { id: enrollment.id },
-    data: { status: "pending_payment" },
-  });
+  if (payErr || !paymentRow) throw new Error(payErr?.message || "payment_create_failed");
+  const payment = mapPayment(paymentRow as Record<string, unknown>);
 
-  await prisma.lead.update({
-    where: { id: lead.id },
-    data: { botState: "AWAITING_PAYMENT" },
-  });
+  await supabase
+    .from(T.Enrollment)
+    .update({ status: "pending_payment", updatedAt: nowIso })
+    .eq("id", enrollment.id);
+
+  await supabase
+    .from(T.Lead)
+    .update({ botState: "AWAITING_PAYMENT", updatedAt: nowIso })
+    .eq("id", lead.id);
+
+  enrollment.status = "pending_payment";
 
   const copy = t(lead.locale);
-  const dateKey = toDateKey(enrollment.slot.startsAt, enrollment.slot.timezone || SLOT_TZ);
+  const bookedSlot = enrollment.slot;
+  const dateKey = toDateKey(bookedSlot.startsAt, bookedSlot.timezone || SLOT_TZ);
   const text = copy.seatHeld(
     formatDateLong(dateKey),
-    formatTimeLabel(enrollment.slot.startsAt, enrollment.slot.timezone || SLOT_TZ),
+    formatTimeLabel(bookedSlot.startsAt, bookedSlot.timezone || SLOT_TZ),
     config.seatHoldMinutes,
   );
 
@@ -265,38 +220,144 @@ export async function holdSeatAndCreatePayment(lead: Lead, slotId: string) {
 }
 
 export async function expireHolds() {
-  const now = new Date();
-  const expired = await prisma.enrollment.findMany({
-    where: {
-      status: { in: ["held", "pending_payment"] },
-      holdExpiresAt: { lt: now },
-    },
-    include: { lead: true, payments: true },
+  // Prefer atomic RPC; fall back to listing for WhatsApp notify callers
+  const beforeIso = new Date().toISOString();
+  const { data: expiredRows } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), payments:Payment(*)")
+    .in("status", ["held", "pending_payment"])
+    .lt("holdExpiresAt", beforeIso);
+
+  const expired = (expiredRows || []).map((row) => {
+    const r = row as Record<string, unknown>;
+    const enrollment = mapEnrollment(r);
+    const lead =
+      r.lead && typeof r.lead === "object"
+        ? mapLead(r.lead as Record<string, unknown>)
+        : null;
+    const payments = Array.isArray(r.payments)
+      ? (r.payments as Record<string, unknown>[]).map(mapPayment)
+      : [];
+    return { ...enrollment, lead, payments };
   });
 
-  for (const enrollment of expired) {
-    await prisma.$transaction(async (tx) => {
-      await tx.enrollment.update({
-        where: { id: enrollment.id },
-        data: { status: "expired", cancelledAt: now },
-      });
-      const slot = await tx.demoSlot.findUnique({ where: { id: enrollment.slotId } });
-      if (slot && slot.heldCount > 0) {
-        await tx.demoSlot.update({
-          where: { id: enrollment.slotId },
-          data: { heldCount: { decrement: 1 } },
-        });
-      }
-      await tx.payment.updateMany({
-        where: { enrollmentId: enrollment.id, status: { in: ["created", "pending"] } },
-        data: { status: "expired" },
-      });
-      await tx.lead.update({
-        where: { id: enrollment.leadId },
-        data: { botState: "SHOWING_SLOTS" },
-      });
-    });
+  const { error } = await supabase.rpc("expire_holds");
+  if (error) {
+    console.error("[slots] expire_holds rpc failed", error.message);
+    for (const enrollment of expired) {
+      await expireOneFallback(enrollment.id, enrollment.slotId, enrollment.leadId);
+    }
   }
 
-  return expired;
+  return expired.filter((e) => e.lead) as Array<
+    Enrollment & { lead: Lead; payments: Payment[] }
+  >;
+}
+
+async function holdSeatFallback(lead: Lead, slotId: string) {
+  const { data: slotRow } = await supabase.from(T.DemoSlot).select("*").eq("id", slotId).maybeSingle();
+  if (!slotRow) throw new Error("SLOT_UNAVAILABLE");
+  const slot = mapDemoSlot(slotRow as Record<string, unknown>);
+  if (!slot.isActive) throw new Error("SLOT_UNAVAILABLE");
+  if (slot.startsAt <= new Date()) throw new Error("SLOT_STARTED");
+  if (Math.max(0, slot.heldCount) + slot.paidCount >= slot.capacity) throw new Error("SLOT_FULL");
+
+  const { data: already } = await supabase
+    .from(T.Enrollment)
+    .select("id")
+    .eq("leadId", lead.id)
+    .eq("slotId", slotId)
+    .in("status", ["paid", "attended"])
+    .limit(1)
+    .maybeSingle();
+  if (already) throw new Error("ALREADY_BOOKED_SLOT");
+
+  const { data: pendingRows } = await supabase
+    .from(T.Enrollment)
+    .select("*")
+    .eq("leadId", lead.id)
+    .in("status", ["held", "pending_payment"])
+    .order("createdAt", { ascending: false })
+    .limit(1);
+  const pending = pendingRows?.[0] ? mapEnrollment(pendingRows[0] as Record<string, unknown>) : null;
+
+  const nowIso = new Date().toISOString();
+  if (pending) {
+    await supabase
+      .from(T.Enrollment)
+      .update({ status: "cancelled", cancelledAt: nowIso, updatedAt: nowIso })
+      .eq("id", pending.id);
+    const { data: prev } = await supabase
+      .from(T.DemoSlot)
+      .select("heldCount")
+      .eq("id", pending.slotId)
+      .maybeSingle();
+    if (prev && Number(prev.heldCount) > 0) {
+      await supabase
+        .from(T.DemoSlot)
+        .update({ heldCount: Number(prev.heldCount) - 1, updatedAt: nowIso })
+        .eq("id", pending.slotId);
+    }
+  }
+
+  const { data: freshRow } = await supabase.from(T.DemoSlot).select("*").eq("id", slotId).maybeSingle();
+  if (!freshRow) throw new Error("SLOT_UNAVAILABLE");
+  const fresh = mapDemoSlot(freshRow as Record<string, unknown>);
+  if (!fresh.isActive || fresh.startsAt <= new Date()) throw new Error("SLOT_UNAVAILABLE");
+  if (Math.max(0, fresh.heldCount) + fresh.paidCount >= fresh.capacity) throw new Error("SLOT_FULL");
+
+  const holdExpiresAt = new Date(Date.now() + config.seatHoldMinutes * 60 * 1000).toISOString();
+  const enrollmentId = newId();
+  const { data: created, error } = await supabase
+    .from(T.Enrollment)
+    .insert({
+      id: enrollmentId,
+      leadId: lead.id,
+      slotId,
+      status: "held",
+      holdExpiresAt,
+      amountPaise: config.demoAmountPaise,
+      paymentReminders: 0,
+      classReminders: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    .select("*")
+    .single();
+  if (error || !created) throw new Error(error?.message || "enrollment_create_failed");
+
+  await supabase
+    .from(T.DemoSlot)
+    .update({ heldCount: fresh.heldCount + 1, updatedAt: nowIso })
+    .eq("id", slotId);
+  await supabase.from(T.Lead).update({ botState: "SEAT_HELD", updatedAt: nowIso }).eq("id", lead.id);
+
+  return { ...mapEnrollment(created as Record<string, unknown>), slot: fresh };
+}
+
+async function expireOneFallback(enrollmentId: string, slotId: string, leadId: string) {
+  const nowIso = new Date().toISOString();
+  await supabase
+    .from(T.Enrollment)
+    .update({ status: "expired", cancelledAt: nowIso, updatedAt: nowIso })
+    .eq("id", enrollmentId);
+
+  const { data: slot } = await supabase.from(T.DemoSlot).select("heldCount").eq("id", slotId).maybeSingle();
+  if (slot && Number(slot.heldCount) > 0) {
+    await supabase
+      .from(T.DemoSlot)
+      .update({ heldCount: Number(slot.heldCount) - 1, updatedAt: nowIso })
+      .eq("id", slotId);
+  }
+
+  await supabase
+    .from(T.Payment)
+    .update({ status: "expired", updatedAt: nowIso })
+    .eq("enrollmentId", enrollmentId)
+    .in("status", ["created", "pending"]);
+
+  await supabase
+    .from(T.Lead)
+    .update({ botState: "SHOWING_SLOTS", updatedAt: nowIso })
+    .eq("id", leadId);
 }

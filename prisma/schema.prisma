@@ -1,3 +1,7 @@
+// Documentation / historical schema only.
+// Runtime uses @supabase/supabase-js (see src/lib/supabase/server.ts).
+// Atomic booking RPCs live in supabase/rpc.sql.
+
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["multiSchema"]

@@ -2,8 +2,10 @@ import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
 import { config } from "@/lib/config";
+import { T } from "@/lib/db/tables";
+import { mapAdminUser } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 const COOKIE = "bf_admin_session";
 
@@ -16,10 +18,13 @@ function normalizeUsername(username: string) {
 }
 
 export async function verifyAdminPassword(username: string, password: string) {
-  const user = await prisma.adminUser.findUnique({
-    where: { email: normalizeUsername(username) },
-  });
-  if (!user) return null;
+  const { data } = await supabase
+    .from(T.AdminUser)
+    .select("*")
+    .eq("email", normalizeUsername(username))
+    .maybeSingle();
+  if (!data) return null;
+  const user = mapAdminUser(data as Record<string, unknown>);
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) return null;
   return user;
@@ -54,7 +59,13 @@ export async function getAdminFromSession() {
   try {
     const { payload } = await jwtVerify(token, secretKey());
     if (!payload.sub) return null;
-    return prisma.adminUser.findUnique({ where: { id: payload.sub } });
+    const { data } = await supabase
+      .from(T.AdminUser)
+      .select("*")
+      .eq("id", payload.sub)
+      .maybeSingle();
+    if (!data) return null;
+    return mapAdminUser(data as Record<string, unknown>);
   } catch {
     return null;
   }
@@ -73,8 +84,6 @@ export async function requireAdminPage() {
   const admin = await getAdminFromSession();
   if (admin) return admin;
 
-  // Stale JWT (e.g. after re-seed) still passes middleware — clear via route
-  // handler because Server Components cannot reliably mutate cookies.
   const jar = await cookies();
   if (jar.get(COOKIE)?.value) {
     redirect("/api/admin/clear-session");
@@ -87,8 +96,9 @@ export async function changeAdminPassword(
   currentPassword: string,
   newPassword: string,
 ) {
-  const user = await prisma.adminUser.findUnique({ where: { id: adminId } });
-  if (!user) return { ok: false as const, error: "Unauthorized" };
+  const { data } = await supabase.from(T.AdminUser).select("*").eq("id", adminId).maybeSingle();
+  if (!data) return { ok: false as const, error: "Unauthorized" };
+  const user = mapAdminUser(data as Record<string, unknown>);
 
   const matches = await bcrypt.compare(currentPassword, user.passwordHash);
   if (!matches) return { ok: false as const, error: "Current password is incorrect" };
@@ -98,6 +108,9 @@ export async function changeAdminPassword(
   }
 
   const passwordHash = await bcrypt.hash(newPassword, 12);
-  await prisma.adminUser.update({ where: { id: adminId }, data: { passwordHash } });
+  await supabase
+    .from(T.AdminUser)
+    .update({ passwordHash, updatedAt: new Date().toISOString() })
+    .eq("id", adminId);
   return { ok: true as const };
 }

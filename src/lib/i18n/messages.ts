@@ -1,4 +1,4 @@
-import type { Locale } from "@prisma/client";
+import type { Locale } from "@/lib/db/types";
 import { config } from "@/lib/config";
 import { formatInrFromPaise } from "@/lib/utils";
 

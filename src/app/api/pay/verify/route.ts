@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { verifyCheckoutSignature } from "@/lib/payments/razorpay";
 import { verifyPayToken } from "@/lib/payments/tokens";
 import { markEnrollmentPaid } from "@/lib/payments/mark-paid";
+import { T } from "@/lib/db/tables";
+import { mapPayment } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 const schema = z.object({
   enrollmentId: z.string().min(1),
@@ -31,13 +33,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid or expired pay token" }, { status: 403 });
   }
 
-  const payment = await prisma.payment.findFirst({
-    where: { enrollmentId },
-    orderBy: { createdAt: "desc" },
-  });
-  if (!payment) {
+  const { data: paymentRow } = await supabase
+    .from(T.Payment)
+    .select("*")
+    .eq("enrollmentId", enrollmentId)
+    .order("createdAt", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!paymentRow) {
     return NextResponse.json({ error: "Payment not found" }, { status: 404 });
   }
+  const payment = mapPayment(paymentRow as Record<string, unknown>);
   if (payment.razorpayOrderId && payment.razorpayOrderId !== razorpay_order_id) {
     return NextResponse.json({ error: "Order mismatch" }, { status: 400 });
   }

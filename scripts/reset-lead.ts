@@ -1,56 +1,50 @@
 import { config as loadEnv } from "dotenv";
-loadEnv({ path: ".env.local" });
-loadEnv(); // also .env for DATABASE_URL if needed
+import { resolve } from "path";
+import { createClient } from "@supabase/supabase-js";
+import { createId } from "@paralleldrive/cuid2";
+import { randomReferralCode } from "../src/lib/utils";
 
-import { PrismaClient } from "@prisma/client";
+loadEnv({ path: resolve(process.cwd(), ".env.local") });
+loadEnv();
 
-const prisma = new PrismaClient();
 const waId = process.argv[2] || "916260524980";
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const sb = createClient(url, key, { auth: { persistSession: false } });
 
 async function main() {
-  if (!process.env.WHATSAPP_ACCESS_TOKEN || !process.env.WHATSAPP_PHONE_NUMBER_ID) {
-    throw new Error("Missing WhatsApp env in .env.local");
+  const now = new Date().toISOString();
+  const { data: existing } = await sb.from("Lead").select("id").eq("waId", waId).maybeSingle();
+  if (existing) {
+    await sb
+      .from("Lead")
+      .update({
+        botState: "NEW",
+        botContext: {},
+        name: null,
+        city: null,
+        updatedAt: now,
+      })
+      .eq("waId", waId);
+    console.log("Reset lead", waId);
+    return;
   }
 
-  const lead = await prisma.lead.upsert({
-    where: { waId },
-    update: {
-      botState: "AWAITING_LANGUAGE",
-      name: null,
-      city: null,
-      botContext: {},
-      locale: "en",
-    },
-    create: {
-      waId,
-      profileName: "Gunjan",
-      referralCode: `G${Date.now().toString(36).toUpperCase()}`,
-      botState: "AWAITING_LANGUAGE",
-      source: "organic",
-    },
+  await sb.from("Lead").insert({
+    id: createId(),
+    waId,
+    referralCode: randomReferralCode(),
+    botState: "NEW",
+    botContext: {},
+    locale: "en",
+    source: "organic",
+    createdAt: now,
+    updatedAt: now,
   });
-
-  const body =
-    "Welcome to *Bank Fincorp*!\n\nJoin our ₹99 Live Demo Class.\n\nReply with:\n1️⃣ English\n2️⃣ हिंदी";
-
-  const url = `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v21.0"}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      to: waId,
-      type: "text",
-      text: { body },
-    }),
-  });
-  const json = await res.json();
-  console.log({ leadId: lead.id, state: "AWAITING_LANGUAGE", http: res.status, json });
+  console.log("Created lead", waId);
 }
 
-main()
-  .catch(console.error)
-  .finally(() => prisma.$disconnect());
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

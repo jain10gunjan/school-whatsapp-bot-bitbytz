@@ -1,16 +1,30 @@
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
 import { formatInrFromPaise } from "@/lib/utils";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot, mapLead, mapPayment } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function PaymentsPage() {
   await requireAdminPage();
 
-  const payments = await prisma.payment.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { lead: true, enrollment: { include: { slot: true } } },
+  const { data } = await supabase
+    .from(T.Payment)
+    .select("*, lead:Lead(*), enrollment:Enrollment(*, slot:DemoSlot(*))")
+    .order("createdAt", { ascending: false })
+    .limit(100);
+
+  const payments = (data || []).map((row) => {
+    const r = row as Record<string, unknown>;
+    const enrollment = r.enrollment as Record<string, unknown>;
+    return {
+      ...mapPayment(r),
+      lead: mapLead(r.lead as Record<string, unknown>),
+      enrollment: {
+        slot: mapDemoSlot(enrollment.slot as Record<string, unknown>),
+      },
+    };
   });
 
   return (

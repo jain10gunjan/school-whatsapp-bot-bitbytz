@@ -1,15 +1,19 @@
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
+import { T } from "@/lib/db/tables";
+import { mapLead } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function LeadsPage() {
   await requireAdminPage();
 
-  const leads = await prisma.lead.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
+  const { data } = await supabase
+    .from(T.Lead)
+    .select("*")
+    .order("createdAt", { ascending: false })
+    .limit(100);
+  const leads = (data || []).map((r) => mapLead(r as Record<string, unknown>));
 
   return (
     <div className="space-y-6">

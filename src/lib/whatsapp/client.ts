@@ -1,5 +1,7 @@
-import { prisma } from "@/lib/prisma";
-import type { Lead, Prisma } from "@prisma/client";
+import type { Lead, Json } from "@/lib/db/types";
+import { T } from "@/lib/db/tables";
+import { newId } from "@/lib/db/ids";
+import { supabase } from "@/lib/supabase/server";
 
 export type SendTextResult = { ok: boolean; messageId?: string; error?: string };
 
@@ -31,6 +33,29 @@ type LogMeta = {
   body?: string;
 };
 
+async function logMessage(input: {
+  leadId?: string | null;
+  waId: string;
+  direction: "inbound" | "outbound";
+  waMessageId?: string | null;
+  type: string;
+  body?: string;
+  payload?: Json;
+}) {
+  const now = new Date().toISOString();
+  await supabase.from(T.MessageLog).insert({
+    id: newId(),
+    leadId: input.leadId || null,
+    waId: input.waId,
+    direction: input.direction,
+    waMessageId: input.waMessageId || null,
+    type: input.type,
+    body: input.body || null,
+    payload: input.payload ?? null,
+    createdAt: now,
+  });
+}
+
 /** Low-level WhatsApp Graph send with retries — used by text + interactive helpers. */
 export async function sendWhatsAppPayload(
   waId: string,
@@ -43,15 +68,13 @@ export async function sendWhatsAppPayload(
   if (!token || !phoneNumberId) {
     console.error("[whatsapp] SEND SKIPPED — missing credentials");
     try {
-      await prisma.messageLog.create({
-        data: {
-          leadId: meta.leadId || undefined,
-          waId,
-          direction: "outbound",
-          type: meta.type || "unknown",
-          body: bodyPreview,
-          payload: { dryRun: true, reason: "missing_credentials", payload } as unknown as Prisma.InputJsonValue,
-        },
+      await logMessage({
+        leadId: meta.leadId,
+        waId,
+        direction: "outbound",
+        type: meta.type || "unknown",
+        body: bodyPreview,
+        payload: { dryRun: true, reason: "missing_credentials", payload },
       });
     } catch (err) {
       console.error("[whatsapp] log failed", err);
@@ -88,47 +111,39 @@ export async function sendWhatsAppPayload(
       if (!res.ok) {
         lastError = json.error?.message || `HTTP ${res.status}`;
         console.error("[whatsapp] SEND FAILED attempt", attempt, lastError, json);
-        // Don't retry permanent client errors (bad token / payload)
         const permanent = res.status === 400 || res.status === 401 || res.status === 403;
         if (!permanent && attempt < maxAttempts) {
           await sleep(150 * attempt);
           continue;
         }
-        void prisma.messageLog
-          .create({
-            data: {
-              leadId: meta.leadId || undefined,
-              waId,
-              direction: "outbound",
-              type: meta.type || String(payload.type || "unknown"),
-              body: bodyPreview,
-              payload: { error: json, attempts: attempt, request: payload } as unknown as Prisma.InputJsonValue,
-            },
-          })
-          .catch((err) => console.error("[whatsapp] log failed", err));
+        void logMessage({
+          leadId: meta.leadId,
+          waId,
+          direction: "outbound",
+          type: meta.type || String(payload.type || "unknown"),
+          body: bodyPreview,
+          payload: { error: json, attempts: attempt, request: payload },
+        }).catch((err) => console.error("[whatsapp] log failed", err));
         return { ok: false, error: lastError };
       }
 
       const messageId = json.messages?.[0]?.id;
       console.log("[whatsapp] SEND OK", messageId);
-      // Don't block the WhatsApp reply on DB logging
       void Promise.all([
-        prisma.messageLog.create({
-          data: {
-            leadId: meta.leadId || undefined,
-            waId,
-            direction: "outbound",
-            waMessageId: messageId,
-            type: meta.type || String(payload.type || "unknown"),
-            body: bodyPreview,
-            payload: json,
-          },
+        logMessage({
+          leadId: meta.leadId,
+          waId,
+          direction: "outbound",
+          waMessageId: messageId,
+          type: meta.type || String(payload.type || "unknown"),
+          body: bodyPreview,
+          payload: json as Json,
         }),
         meta.leadId
-          ? prisma.lead.update({
-              where: { id: meta.leadId },
-              data: { lastOutboundAt: new Date() },
-            })
+          ? supabase
+              .from(T.Lead)
+              .update({ lastOutboundAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
+              .eq("id", meta.leadId)
           : Promise.resolve(),
       ]).catch((err) => console.error("[whatsapp] post-send db log failed", err));
       return { ok: true, messageId };
@@ -143,15 +158,13 @@ export async function sendWhatsAppPayload(
   }
 
   try {
-    await prisma.messageLog.create({
-      data: {
-        leadId: meta.leadId || undefined,
-        waId,
-        direction: "outbound",
-        type: meta.type || "unknown",
-        body: bodyPreview,
-        payload: { error: lastError, network: true },
-      },
+    await logMessage({
+      leadId: meta.leadId,
+      waId,
+      direction: "outbound",
+      type: meta.type || "unknown",
+      body: bodyPreview,
+      payload: { error: lastError, network: true },
     });
   } catch (err) {
     console.error("[whatsapp] log failed", err);

@@ -1,18 +1,30 @@
 import Link from "next/link";
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
 import { AttendanceButtons } from "@/components/attendance-buttons";
 import { formatInrFromPaise } from "@/lib/utils";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot, mapEnrollment, mapLead } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function EnrollmentsPage() {
   await requireAdminPage();
 
-  const enrollments = await prisma.enrollment.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { lead: true, slot: true, attendance: true },
+  const { data } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), slot:DemoSlot(*), attendance:Attendance(*)")
+    .order("createdAt", { ascending: false })
+    .limit(100);
+
+  const enrollments = (data || []).map((row) => {
+    const r = row as Record<string, unknown>;
+    return {
+      ...mapEnrollment(r),
+      lead: mapLead(r.lead as Record<string, unknown>),
+      slot: mapDemoSlot(r.slot as Record<string, unknown>),
+      attendance: r.attendance as { status?: string } | null,
+    };
   });
 
   return (

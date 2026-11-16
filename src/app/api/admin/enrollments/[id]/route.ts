@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
+import { T } from "@/lib/db/tables";
+import { newId } from "@/lib/db/ids";
+import { mapDemoSlot, mapEnrollment, mapLead, mapPayment } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 const patchSchema = z.object({
   status: z
@@ -13,6 +16,28 @@ const patchSchema = z.object({
 
 type Params = { params: Promise<{ id: string }> };
 
+async function loadEnrollment(id: string) {
+  const { data } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), slot:DemoSlot(*), attendance:Attendance(*), payments:Payment(*)")
+    .eq("id", id)
+    .maybeSingle();
+  if (!data) return null;
+  const r = data as Record<string, unknown>;
+  return {
+    ...mapEnrollment(r),
+    lead: mapLead(r.lead as Record<string, unknown>),
+    slot: mapDemoSlot(r.slot as Record<string, unknown>),
+    attendance: r.attendance || null,
+    payments: Array.isArray(r.payments)
+      ? (r.payments as Record<string, unknown>[])
+          .map(mapPayment)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .slice(0, 5)
+      : [],
+  };
+}
+
 export async function GET(_req: Request, { params }: Params) {
   try {
     await requireAdmin();
@@ -21,15 +46,7 @@ export async function GET(_req: Request, { params }: Params) {
   }
 
   const { id } = await params;
-  const enrollment = await prisma.enrollment.findUnique({
-    where: { id },
-    include: {
-      lead: true,
-      slot: true,
-      attendance: true,
-      payments: { orderBy: { createdAt: "desc" }, take: 5 },
-    },
-  });
+  const enrollment = await loadEnrollment(id);
   if (!enrollment) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -49,59 +66,68 @@ export async function PATCH(req: Request, { params }: Params) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
-  const enrollment = await prisma.enrollment.findUnique({
-    where: { id },
-    include: { slot: true },
-  });
+  const enrollment = await loadEnrollment(id);
   if (!enrollment) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const nowIso = new Date().toISOString();
+
   if (parsed.data.joinUrl !== undefined) {
-    await prisma.demoSlot.update({
-      where: { id: enrollment.slotId },
-      data: { joinUrl: parsed.data.joinUrl },
-    });
+    await supabase
+      .from(T.DemoSlot)
+      .update({ joinUrl: parsed.data.joinUrl, updatedAt: nowIso })
+      .eq("id", enrollment.slotId);
   }
 
   if (parsed.data.status) {
-    await prisma.enrollment.update({
-      where: { id },
-      data: {
+    await supabase
+      .from(T.Enrollment)
+      .update({
         status: parsed.data.status,
-        cancelledAt: parsed.data.status === "cancelled" ? new Date() : enrollment.cancelledAt,
-      },
-    });
+        cancelledAt:
+          parsed.data.status === "cancelled" ? nowIso : enrollment.cancelledAt?.toISOString() || null,
+        updatedAt: nowIso,
+      })
+      .eq("id", id);
 
-    if (parsed.data.status === "attended") {
-      await prisma.lead.update({ where: { id: enrollment.leadId }, data: { botState: "ATTENDED" } });
-    } else if (parsed.data.status === "no_show") {
-      await prisma.lead.update({ where: { id: enrollment.leadId }, data: { botState: "NO_SHOW" } });
-    } else if (parsed.data.status === "paid") {
-      await prisma.lead.update({ where: { id: enrollment.leadId }, data: { botState: "PAID" } });
-    } else if (parsed.data.status === "cancelled" || parsed.data.status === "expired") {
-      await prisma.lead.update({ where: { id: enrollment.leadId }, data: { botState: "SHOWING_SLOTS" } });
+    let botState: string | null = null;
+    if (parsed.data.status === "attended") botState = "ATTENDED";
+    else if (parsed.data.status === "no_show") botState = "NO_SHOW";
+    else if (parsed.data.status === "paid") botState = "PAID";
+    else if (parsed.data.status === "cancelled" || parsed.data.status === "expired") {
+      botState = "SHOWING_SLOTS";
+    }
+    if (botState) {
+      await supabase.from(T.Lead).update({ botState, updatedAt: nowIso }).eq("id", enrollment.leadId);
     }
   }
 
   if (parsed.data.notes !== undefined) {
-    await prisma.attendance.upsert({
-      where: { enrollmentId: id },
-      update: { notes: parsed.data.notes },
-      create: {
+    const { data: att } = await supabase
+      .from(T.Attendance)
+      .select("id")
+      .eq("enrollmentId", id)
+      .maybeSingle();
+    if (att) {
+      await supabase
+        .from(T.Attendance)
+        .update({ notes: parsed.data.notes, updatedAt: nowIso })
+        .eq("enrollmentId", id);
+    } else {
+      await supabase.from(T.Attendance).insert({
+        id: newId(),
         enrollmentId: id,
         leadId: enrollment.leadId,
         status: "absent",
         notes: parsed.data.notes,
-        markedAt: new Date(),
-      },
-    });
+        markedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
   }
 
-  const refreshed = await prisma.enrollment.findUnique({
-    where: { id },
-    include: { lead: true, slot: true, attendance: true },
-  });
-
+  const refreshed = await loadEnrollment(id);
   return NextResponse.json({ ok: true, enrollment: refreshed });
 }

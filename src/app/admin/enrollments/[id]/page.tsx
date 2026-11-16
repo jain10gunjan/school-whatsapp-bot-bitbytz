@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
 import { AttendanceButtons } from "@/components/attendance-buttons";
 import { EnrollmentManagePanel } from "@/components/enrollment-manage-panel";
+import { T } from "@/lib/db/tables";
+import { mapDemoSlot, mapEnrollment, mapLead, mapMessageLog } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -12,17 +14,27 @@ type Props = { params: Promise<{ id: string }> };
 export default async function EnrollmentDetailPage({ params }: Props) {
   await requireAdminPage();
   const { id } = await params;
-  const enrollment = await prisma.enrollment.findUnique({
-    where: { id },
-    include: { lead: true, slot: true, attendance: true },
-  });
-  if (!enrollment) notFound();
+  const { data } = await supabase
+    .from(T.Enrollment)
+    .select("*, lead:Lead(*), slot:DemoSlot(*), attendance:Attendance(*)")
+    .eq("id", id)
+    .maybeSingle();
+  if (!data) notFound();
 
-  const messages = await prisma.messageLog.findMany({
-    where: { leadId: enrollment.leadId },
-    orderBy: { createdAt: "asc" },
-    take: 200,
-  });
+  const r = data as Record<string, unknown>;
+  const enrollment = {
+    ...mapEnrollment(r),
+    lead: mapLead(r.lead as Record<string, unknown>),
+    slot: mapDemoSlot(r.slot as Record<string, unknown>),
+  };
+
+  const { data: msgRows } = await supabase
+    .from(T.MessageLog)
+    .select("*")
+    .eq("leadId", enrollment.leadId)
+    .order("createdAt", { ascending: true })
+    .limit(200);
+  const messages = (msgRows || []).map((m) => mapMessageLog(m as Record<string, unknown>));
 
   const joinUrl = enrollment.slot.joinUrl || "";
   const slotWhen = enrollment.slot.startsAt.toLocaleString("en-IN", {

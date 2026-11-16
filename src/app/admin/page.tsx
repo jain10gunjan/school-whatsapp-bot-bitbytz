@@ -1,33 +1,49 @@
 import { requireAdminPage } from "@/lib/auth/admin";
-import { prisma } from "@/lib/prisma";
 import { formatInrFromPaise } from "@/lib/utils";
+import { T } from "@/lib/db/tables";
+import { mapLead } from "@/lib/db/types";
+import { supabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminHomePage() {
   await requireAdminPage();
 
-  const [leads, paid, pending, revenue, rewards] = await Promise.all([
-    prisma.lead.count(),
-    prisma.enrollment.count({ where: { status: "paid" } }),
-    prisma.enrollment.count({ where: { status: { in: ["held", "pending_payment"] } } }),
-    prisma.payment.aggregate({ where: { status: "paid" }, _sum: { amountPaise: true } }),
-    prisma.referralReward.count({ where: { status: "pending" } }),
-  ]);
+  const [leadsRes, paidRes, heldRes, pendingPayRes, paidPayments, rewardsRes, recentRes] =
+    await Promise.all([
+      supabase.from(T.Lead).select("id", { count: "exact", head: true }),
+      supabase.from(T.Enrollment).select("id", { count: "exact", head: true }).eq("status", "paid"),
+      supabase.from(T.Enrollment).select("id", { count: "exact", head: true }).eq("status", "held"),
+      supabase
+        .from(T.Enrollment)
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending_payment"),
+      supabase.from(T.Payment).select("amountPaise").eq("status", "paid"),
+      supabase.from(T.ReferralReward).select("id", { count: "exact", head: true }).eq("status", "pending"),
+      supabase
+        .from(T.Lead)
+        .select("id, name, waId, botState, source, createdAt")
+        .order("createdAt", { ascending: false })
+        .limit(8),
+    ]);
+
+  const revenuePaise = (paidPayments.data || []).reduce(
+    (sum, p) => sum + Number((p as { amountPaise?: number }).amountPaise || 0),
+    0,
+  );
 
   const cards = [
-    { label: "Leads", value: String(leads) },
-    { label: "Paid enrollments", value: String(paid) },
-    { label: "Open holds", value: String(pending) },
-    { label: "Revenue", value: formatInrFromPaise(revenue._sum.amountPaise || 0) },
-    { label: "Pending rewards", value: String(rewards) },
+    { label: "Leads", value: String(leadsRes.count || 0) },
+    { label: "Paid enrollments", value: String(paidRes.count || 0) },
+    {
+      label: "Open holds",
+      value: String((heldRes.count || 0) + (pendingPayRes.count || 0)),
+    },
+    { label: "Revenue", value: formatInrFromPaise(revenuePaise) },
+    { label: "Pending rewards", value: String(rewardsRes.count || 0) },
   ];
 
-  const recent = await prisma.lead.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 8,
-    select: { id: true, name: true, waId: true, botState: true, source: true, createdAt: true },
-  });
+  const recent = (recentRes.data || []).map((r) => mapLead(r as Record<string, unknown>));
 
   return (
     <div className="space-y-8">

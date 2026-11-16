@@ -1,8 +1,10 @@
-import { prisma } from "@/lib/prisma";
 import { parseWaId } from "@/lib/utils";
 import { findOrCreateLead } from "@/lib/bot/leads";
 import { handleInboundText } from "@/lib/bot/conversation";
 import { extractInboundAction, type InboundMessage } from "@/lib/whatsapp/inbound";
+import { T } from "@/lib/db/tables";
+import { newId } from "@/lib/db/ids";
+import { supabase } from "@/lib/supabase/server";
 
 type WaChange = {
   field?: string;
@@ -47,20 +49,19 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookPayload) {
 
         const body = extractInboundAction(message) || (message.referral ? "hi" : "");
 
-        // Claim message id first (unique) — skips duplicates without a separate SELECT
-        try {
-          await prisma.messageLog.create({
-            data: {
-              leadId: lead.id,
-              waId,
-              direction: "inbound",
-              waMessageId: message.id,
-              type: message.type || "text",
-              body,
-              payload: message as unknown as object,
-            },
-          });
-        } catch {
+        // Claim message id first (unique) — skips duplicates
+        const { error: claimErr } = await supabase.from(T.MessageLog).insert({
+          id: newId(),
+          leadId: lead.id,
+          waId,
+          direction: "inbound",
+          waMessageId: message.id,
+          type: message.type || "text",
+          body,
+          payload: message as unknown as object,
+          createdAt: new Date().toISOString(),
+        });
+        if (claimErr) {
           // Already processed (unique waMessageId) or transient write error
           continue;
         }

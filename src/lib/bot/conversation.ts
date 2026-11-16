@@ -1,5 +1,7 @@
-import type { Lead } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { Lead } from "@/lib/db/types";
+import { mapDemoSlot, mapEnrollment, mapPayment } from "@/lib/db/types";
+import { T } from "@/lib/db/tables";
+import { supabase } from "@/lib/supabase/server";
 import { config } from "@/lib/config";
 import { t, formatSlotWhen } from "@/lib/i18n/messages";
 import { replyToLead, type SendTextResult } from "@/lib/whatsapp/client";
@@ -18,6 +20,34 @@ import {
   formatDateLong,
   findOrCreateSlotForChoice,
 } from "@/lib/bot/booking-dates";
+
+async function listLeadEnrollments(
+  leadId: string,
+  statuses: string[],
+  opts: { withPayments?: boolean; take?: number } = {},
+) {
+  const select = opts.withPayments
+    ? "*, slot:DemoSlot(*), payments:Payment(*)"
+    : "*, slot:DemoSlot(*)";
+  const { data } = await supabase
+    .from(T.Enrollment)
+    .select(select)
+    .eq("leadId", leadId)
+    .in("status", statuses)
+    .order("createdAt", { ascending: false })
+    .limit(opts.take ?? 5);
+
+  return ((data || []) as unknown as Record<string, unknown>[]).map((r) => {
+    const enrollment = mapEnrollment(r);
+    const slot = mapDemoSlot(r.slot as Record<string, unknown>);
+    const payments = Array.isArray(r.payments)
+      ? (r.payments as Record<string, unknown>[])
+          .map(mapPayment)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      : [];
+    return { ...enrollment, slot, payments };
+  });
+}
 
 function normalize(text: string) {
   return text.trim().toLowerCase();
@@ -169,15 +199,11 @@ async function bookDateAndTime(lead: Lead, dateKey: string, hhmm: string): Promi
 
 async function sendStatus(lead: Lead) {
   const copy = t(lead.locale);
-  const enrollments = await prisma.enrollment.findMany({
-    where: {
-      leadId: lead.id,
-      status: { in: ["held", "pending_payment", "paid", "attended"] },
-    },
-    include: { slot: true, payments: { orderBy: { createdAt: "desc" }, take: 1 } },
-    orderBy: { createdAt: "desc" },
-    take: 5,
-  });
+  const enrollments = await listLeadEnrollments(
+    lead.id,
+    ["held", "pending_payment", "paid", "attended"],
+    { withPayments: true, take: 5 },
+  );
   if (!enrollments.length) {
     return withButtonFallback(lead, copy.statusNone, () =>
       sendReplyButtons(lead, copy.statusNone, [
@@ -192,15 +218,11 @@ async function sendStatus(lead: Lead) {
 }
 
 async function greetOrRebook(lead: Lead) {
-  const enrollments = await prisma.enrollment.findMany({
-    where: {
-      leadId: lead.id,
-      status: { in: ["paid", "attended", "held", "pending_payment"] },
-    },
-    include: { slot: true },
-    orderBy: { createdAt: "desc" },
-    take: 5,
-  });
+  const enrollments = await listLeadEnrollments(
+    lead.id,
+    ["paid", "attended", "held", "pending_payment"],
+    { take: 5 },
+  );
 
   if (!enrollments.length) {
     return startWelcome(lead);
@@ -270,11 +292,11 @@ export async function handleInboundText(lead: Lead, text: string): Promise<SendT
     }
     if (action.cmd === "menu") return startWelcome(lead);
     if (action.cmd === "pay") {
-      const enrollment = await prisma.enrollment.findFirst({
-        where: { leadId: lead.id, status: { in: ["held", "pending_payment"] } },
-        include: { payments: { orderBy: { createdAt: "desc" }, take: 1 } },
+      const pending = await listLeadEnrollments(lead.id, ["held", "pending_payment"], {
+        withPayments: true,
+        take: 1,
       });
-      const link = enrollment?.payments[0]?.paymentLinkUrl;
+      const link = pending[0]?.payments[0]?.paymentLinkUrl;
       if (link) return sendHeldPayment(lead, copy.paymentPending(), link);
       return startWelcome(lead);
     }
@@ -349,13 +371,12 @@ export async function handleInboundText(lead: Lead, text: string): Promise<SendT
 
     case "SEAT_HELD":
     case "AWAITING_PAYMENT": {
-      const enrollment = await prisma.enrollment.findFirst({
-        where: { leadId: lead.id, status: { in: ["held", "pending_payment"] } },
-        include: { payments: { orderBy: { createdAt: "desc" }, take: 1 } },
+      const pending = await listLeadEnrollments(lead.id, ["held", "pending_payment"], {
+        withPayments: true,
+        take: 1,
       });
-      if (enrollment?.payments[0]?.paymentLinkUrl) {
-        return sendHeldPayment(lead, copy.paymentPending(), enrollment.payments[0].paymentLinkUrl);
-      }
+      const link = pending[0]?.payments[0]?.paymentLinkUrl;
+      if (link) return sendHeldPayment(lead, copy.paymentPending(), link);
       return startWelcome(lead);
     }
 

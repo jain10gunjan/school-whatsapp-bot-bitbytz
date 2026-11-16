@@ -1,4 +1,4 @@
-import type { Lead } from "@prisma/client";
+import type { Lead } from "@/lib/db/types";
 import { sendWhatsAppPayload, type SendTextResult } from "@/lib/whatsapp/client";
 import { ACTION, waDesc, waTitle } from "@/lib/bot/actions";
 import {
