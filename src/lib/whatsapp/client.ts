@@ -212,3 +212,61 @@ export async function sendTemplate(
 export async function replyToLead(lead: Lead, body: string) {
   return sendWhatsAppText(lead.waId, body, lead.id);
 }
+
+export async function sendWhatsAppDocument(
+  waId: string,
+  document: { link: string; filename: string; caption?: string },
+  leadId?: string | null,
+) {
+  return sendWhatsAppPayload(
+    waId,
+    {
+      messaging_product: "whatsapp",
+      to: waId,
+      type: "document",
+      document: {
+        link: document.link,
+        filename: document.filename,
+        ...(document.caption ? { caption: document.caption.slice(0, 1024) } : {}),
+      },
+    },
+    { leadId, type: "document", body: document.caption || document.filename },
+  );
+}
+
+export async function sendWhatsAppImage(
+  waId: string,
+  image: { link: string; caption?: string },
+  leadId?: string | null,
+) {
+  return sendWhatsAppPayload(
+    waId,
+    {
+      messaging_product: "whatsapp",
+      to: waId,
+      type: "image",
+      image: {
+        link: image.link,
+        ...(image.caption ? { caption: image.caption.slice(0, 1024) } : {}),
+      },
+    },
+    { leadId, type: "image", body: image.caption || image.link },
+  );
+}
+
+export async function sendWhatsAppLocation(
+  waId: string,
+  location: { latitude: number; longitude: number; name: string; address: string },
+  leadId?: string | null,
+) {
+  return sendWhatsAppPayload(
+    waId,
+    {
+      messaging_product: "whatsapp",
+      to: waId,
+      type: "location",
+      location,
+    },
+    { leadId, type: "location", body: `${location.name}, ${location.address}` },
+  );
+}

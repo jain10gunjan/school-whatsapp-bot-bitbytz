@@ -44,4 +44,13 @@ export const config = {
       language: process.env.WA_TEMPLATE_LANGUAGE || "en",
     };
   },
+  get school() {
+    return {
+      counselorWhatsApp: process.env.SCHOOL_COUNSELOR_WHATSAPP || "",
+      enquiryFormUrl: process.env.SCHOOL_ENQUIRY_FORM_URL || "https://school.example/enquiry",
+      hinglishTemplateLanguage: process.env.SCHOOL_HINGLISH_TEMPLATE_LANG || "en",
+      storageBucket: process.env.SUPABASE_STORAGE_BUCKET || "school-media",
+      brochurePathOverride: process.env.SCHOOL_BROCHURE_PATH || "",
+    };
+  },
 };

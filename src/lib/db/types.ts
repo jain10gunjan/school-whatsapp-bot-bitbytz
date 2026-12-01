@@ -74,6 +74,96 @@ export type Lead = {
   lastOutboundAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  crmStatus: string;
+  optOut: boolean;
+  optIn: boolean;
+  childName: string | null;
+  classKey: string | null;
+  areaKey: string | null;
+  areaText: string | null;
+  busRoute: string | null;
+  visitSlotId: string | null;
+  visitAt: Date | null;
+  sourceTag: string;
+  counselor: string | null;
+  botPaused: boolean;
+  followupCount: number;
+};
+
+export type SchoolSeat = {
+  id: string;
+  classKey: string;
+  labelHinglish: string;
+  labelEn: string;
+  totalSeats: number;
+  filledSeats: number;
+  waitlistOpen: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type VisitSlotRow = {
+  id: string;
+  label: string;
+  startsAt: Date;
+  capacity: number;
+  booked: number;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type BusRouteRow = {
+  id: string;
+  areaKey: string;
+  areaLabel: string;
+  routeName: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type MediaAsset = {
+  id: string;
+  kind: string;
+  filename: string;
+  storagePath: string;
+  publicUrl: string | null;
+  mimeType: string;
+  bytes: number | null;
+  uploadedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type Campaign = {
+  id: string;
+  name: string;
+  templateId: string;
+  status: string;
+  total: number;
+  sent: number;
+  delivered: number;
+  readCount: number;
+  replied: number;
+  stops: number;
+  batchSize: number;
+  createdBy: string | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type CampaignSend = {
+  id: string;
+  campaignId: string;
+  leadId: string;
+  waId: string;
+  status: string;
+  error: string | null;
+  waMessageId: string | null;
+  sentAt: Date | null;
+  createdAt: Date;
 };
 
 export type Enrollment = {
@@ -179,6 +269,108 @@ export function mapLead(row: Record<string, unknown>): Lead {
     lastOutboundAt: asDateOrNull(row.lastOutboundAt),
     createdAt: asDate(row.createdAt),
     updatedAt: asDate(row.updatedAt),
+    crmStatus: String(row.crmStatus || "New"),
+    optOut: Boolean(row.optOut),
+    optIn: row.optIn === undefined || row.optIn === null ? true : Boolean(row.optIn),
+    childName: (row.childName as string | null) ?? null,
+    classKey: (row.classKey as string | null) ?? null,
+    areaKey: (row.areaKey as string | null) ?? null,
+    areaText: (row.areaText as string | null) ?? null,
+    busRoute: (row.busRoute as string | null) ?? null,
+    visitSlotId: (row.visitSlotId as string | null) ?? null,
+    visitAt: asDateOrNull(row.visitAt),
+    sourceTag: String(row.sourceTag || "ORGANIC"),
+    counselor: (row.counselor as string | null) ?? null,
+    botPaused: Boolean(row.botPaused),
+    followupCount: Number(row.followupCount ?? 0),
+  };
+}
+
+export function mapSchoolSeat(row: Record<string, unknown>): SchoolSeat {
+  return {
+    id: String(row.id),
+    classKey: String(row.classKey),
+    labelHinglish: String(row.labelHinglish),
+    labelEn: String(row.labelEn),
+    totalSeats: Number(row.totalSeats ?? 0),
+    filledSeats: Number(row.filledSeats ?? 0),
+    waitlistOpen: Boolean(row.waitlistOpen),
+    createdAt: asDate(row.createdAt),
+    updatedAt: asDate(row.updatedAt),
+  };
+}
+
+export function mapVisitSlotRow(row: Record<string, unknown>): VisitSlotRow {
+  return {
+    id: String(row.id),
+    label: String(row.label),
+    startsAt: asDate(row.startsAt),
+    capacity: Number(row.capacity ?? 6),
+    booked: Number(row.booked ?? 0),
+    isActive: row.isActive === undefined ? true : Boolean(row.isActive),
+    createdAt: asDate(row.createdAt),
+    updatedAt: asDate(row.updatedAt),
+  };
+}
+
+export function mapBusRoute(row: Record<string, unknown>): BusRouteRow {
+  return {
+    id: String(row.id),
+    areaKey: String(row.areaKey),
+    areaLabel: String(row.areaLabel),
+    routeName: String(row.routeName),
+    createdAt: asDate(row.createdAt),
+    updatedAt: asDate(row.updatedAt),
+  };
+}
+
+export function mapMediaAsset(row: Record<string, unknown>): MediaAsset {
+  return {
+    id: String(row.id),
+    kind: String(row.kind),
+    filename: String(row.filename),
+    storagePath: String(row.storagePath),
+    publicUrl: (row.publicUrl as string | null) ?? null,
+    mimeType: String(row.mimeType || "application/pdf"),
+    bytes: row.bytes == null ? null : Number(row.bytes),
+    uploadedBy: (row.uploadedBy as string | null) ?? null,
+    createdAt: asDate(row.createdAt),
+    updatedAt: asDate(row.updatedAt),
+  };
+}
+
+export function mapCampaign(row: Record<string, unknown>): Campaign {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    templateId: String(row.templateId),
+    status: String(row.status || "queued"),
+    total: Number(row.total ?? 0),
+    sent: Number(row.sent ?? 0),
+    delivered: Number(row.delivered ?? 0),
+    readCount: Number(row.readCount ?? 0),
+    replied: Number(row.replied ?? 0),
+    stops: Number(row.stops ?? 0),
+    batchSize: Number(row.batchSize ?? 100),
+    createdBy: (row.createdBy as string | null) ?? null,
+    startedAt: asDateOrNull(row.startedAt),
+    finishedAt: asDateOrNull(row.finishedAt),
+    createdAt: asDate(row.createdAt),
+    updatedAt: asDate(row.updatedAt),
+  };
+}
+
+export function mapCampaignSend(row: Record<string, unknown>): CampaignSend {
+  return {
+    id: String(row.id),
+    campaignId: String(row.campaignId),
+    leadId: String(row.leadId),
+    waId: String(row.waId),
+    status: String(row.status || "queued"),
+    error: (row.error as string | null) ?? null,
+    waMessageId: (row.waMessageId as string | null) ?? null,
+    sentAt: asDateOrNull(row.sentAt),
+    createdAt: asDate(row.createdAt),
   };
 }
 

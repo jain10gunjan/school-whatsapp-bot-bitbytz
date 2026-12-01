@@ -1,6 +1,17 @@
-# Bank Fincorp — WhatsApp CTWA Live Demo Bot
+# Vidya Niketan — WhatsApp admission bot + Admission Desk
 
-₹99 Live Demo Class enrollment over WhatsApp Cloud API, with Razorpay payment links, seat holds, reminders (node-cron), Hindi/English copy, and an admin dashboard (Prisma + Postgres).
+Admission conversation for Vidya Niketan School (Vijay Nagar, Indore) on the WhatsApp Cloud API: Click-to-WhatsApp and JustDial entry, class and area qualification, seat check, brochure, campus-visit booking, counselor handover, follow-ups, and opt-out. Copy is Hinglish and English.
+
+**Admission Desk** (admin UI): Overview, Leads, CSV import, Inbox (counselor reply + PDF), Seats/visits/routes, Bulk send campaigns, Templates, Brochure upload. Login: `/admin/login` (`admin` / `qwerty@123` after seed).
+
+Portable Supabase setup: [`supabase/SETUP.md`](supabase/SETUP.md) — run `supabase/migrations/001_admission_desk.sql` then `002_storage_school_media.sql` on each new instance. App queries live under `src/lib/db/queries/`.
+
+Dummy media (fallback if no Storage brochure):
+
+- `public/school/Brochure_Fee_2027-28.pdf`
+- `public/school/admissions-2027-28.png`
+
+Template text for Meta: [`docs/TEMPLATES.md`](docs/TEMPLATES.md).
 
 ## Folder structure
 

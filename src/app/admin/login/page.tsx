@@ -42,21 +42,20 @@ function AdminLoginForm() {
 
       <div className="relative w-full max-w-md">
         <div className="mb-8 text-center">
-          <p className="bf-logo-mark text-3xl tracking-tight">
-            <span className="bf-bank">Bank</span>
-            <span className="bf-fincorp">fincorp</span>
+          <p className="text-3xl font-semibold tracking-tight" style={{ color: "#0B7A63" }}>
+            Admission Desk
           </p>
-          <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--primary)]">
-            Pan India Financial Solutions
+          <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">
+            Vidya Niketan School
           </p>
         </div>
 
         <div className="bf-card overflow-hidden">
-          <div className="h-1.5 w-full" style={{ background: "var(--gradient-brand)" }} />
+          <div className="h-1.5 w-full" style={{ background: "#0B7A63" }} />
           <div className="p-7 sm:p-8">
-            <h1 className="text-xl font-semibold text-[var(--ink)]">Admin sign in</h1>
+            <h1 className="text-xl font-semibold text-[var(--ink)]">Sign in</h1>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              Enter your credentials to access the operations console.
+              Counselor dashboard for WhatsApp admissions.
             </p>
 
             <form onSubmit={onSubmit} className="mt-7 space-y-4">
@@ -94,7 +93,7 @@ function AdminLoginForm() {
         </div>
 
         <p className="mt-6 text-center text-xs text-[var(--muted)]">
-          Protected area · Bank Fincorp internal use only
+          Protected area · Vidya Niketan admissions
         </p>
       </div>
     </main>

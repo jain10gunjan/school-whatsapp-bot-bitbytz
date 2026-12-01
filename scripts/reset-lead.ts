@@ -14,23 +14,27 @@ const sb = createClient(url, key, { auth: { persistSession: false } });
 
 async function main() {
   const now = new Date().toISOString();
-  const { data: existing } = await sb.from("Lead").select("id").eq("waId", waId).maybeSingle();
+  const { data: existing } = await sb.from("VnLead").select("id").eq("waId", waId).maybeSingle();
   if (existing) {
     await sb
-      .from("Lead")
+      .from("VnLead")
       .update({
         botState: "NEW",
         botContext: {},
         name: null,
         city: null,
+        childName: null,
+        classKey: null,
+        crmStatus: "New",
+        botPaused: false,
         updatedAt: now,
       })
       .eq("waId", waId);
-    console.log("Reset lead", waId);
+    console.log("Reset VnLead", waId);
     return;
   }
 
-  await sb.from("Lead").insert({
+  await sb.from("VnLead").insert({
     id: createId(),
     waId,
     referralCode: randomReferralCode(),
@@ -38,10 +42,15 @@ async function main() {
     botContext: {},
     locale: "en",
     source: "organic",
+    sourceTag: "ORGANIC",
+    crmStatus: "New",
+    optIn: true,
+    optOut: false,
+    botPaused: false,
     createdAt: now,
     updatedAt: now,
   });
-  console.log("Created lead", waId);
+  console.log("Created VnLead", waId);
 }
 
 main().catch((e) => {

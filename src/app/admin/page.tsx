@@ -1,103 +1,176 @@
+import Link from "next/link";
 import { requireAdminPage } from "@/lib/auth/admin";
-import { formatInrFromPaise } from "@/lib/utils";
-import { T } from "@/lib/db/tables";
-import { mapLead } from "@/lib/db/types";
-import { supabase } from "@/lib/supabase/server";
+import type { Lead } from "@/lib/db/types";
+import {
+  countHandoverOpen,
+  countLeadsByCrmStatus,
+  countLeadsBySourceTag,
+  listEligibleCampaignLeads,
+  listLeads,
+} from "@/lib/db/queries/leads";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminHomePage() {
+const FUNNEL = [
+  "New",
+  "Contacted",
+  "Replied",
+  "Qualified",
+  "Visit booked",
+  "Visit done, interested",
+  "Admitted",
+];
+
+export default async function AdmissionOverviewPage() {
   await requireAdminPage();
 
-  const [leadsRes, paidRes, heldRes, pendingPayRes, paidPayments, rewardsRes, recentRes] =
-    await Promise.all([
-      supabase.from(T.Lead).select("id", { count: "exact", head: true }),
-      supabase.from(T.Enrollment).select("id", { count: "exact", head: true }).eq("status", "paid"),
-      supabase.from(T.Enrollment).select("id", { count: "exact", head: true }).eq("status", "held"),
-      supabase
-        .from(T.Enrollment)
-        .select("id", { count: "exact", head: true })
-        .eq("status", "pending_payment"),
-      supabase.from(T.Payment).select("amountPaise").eq("status", "paid"),
-      supabase.from(T.ReferralReward).select("id", { count: "exact", head: true }).eq("status", "pending"),
-      supabase
-        .from(T.Lead)
-        .select("id, name, waId, botState, source, createdAt")
-        .order("createdAt", { ascending: false })
-        .limit(8),
-    ]);
+  let byStatus: Record<string, number> = {};
+  let bySource: Record<string, number> = {};
+  let eligible = 0;
+  let handover = 0;
+  let recent: Lead[] = [];
 
-  const revenuePaise = (paidPayments.data || []).reduce(
-    (sum, p) => sum + Number((p as { amountPaise?: number }).amountPaise || 0),
-    0,
-  );
+  try {
+    byStatus = await countLeadsByCrmStatus();
+    bySource = await countLeadsBySourceTag();
+    eligible = (await listEligibleCampaignLeads(5000)).length;
+    handover = await countHandoverOpen();
+    recent = await listLeads({ limit: 8 });
+  } catch (err) {
+    console.error("[admin overview]", err);
+  }
 
-  const cards = [
-    { label: "Leads", value: String(leadsRes.count || 0) },
-    { label: "Paid enrollments", value: String(paidRes.count || 0) },
-    {
-      label: "Open holds",
-      value: String((heldRes.count || 0) + (pendingPayRes.count || 0)),
-    },
-    { label: "Revenue", value: formatInrFromPaise(revenuePaise) },
-    { label: "Pending rewards", value: String(rewardsRes.count || 0) },
-  ];
-
-  const recent = (recentRes.data || []).map((r) => mapLead(r as Record<string, unknown>));
+  const total = Object.values(byStatus).reduce((a, b) => a + b, 0) || 1;
+  const maxFunnel = Math.max(1, ...FUNNEL.map((s) => byStatus[s] || 0));
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight text-[var(--ink)]">Overview</h1>
-        <p className="mt-1 text-[var(--muted)]">Live Demo funnel at a glance</p>
+    <>
+      <div className="ad-top">
+        <div>
+          <h1>Overview</h1>
+          <p>Admission funnel, channels aur aaj ka kaam ek jagah.</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Link className="ad-btn" href="/admin/import">
+            CSV → Leads
+          </Link>
+          <Link className="ad-btn pri" href="/admin/campaigns">
+            Bulk send kholein
+          </Link>
+        </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {cards.map((c) => (
-          <div key={c.label} className="bf-card p-5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">{c.label}</p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight text-[var(--primary)]">{c.value}</p>
+      <div className="ad-card" style={{ marginBottom: 16 }}>
+        <h2>{eligible} opted-in parents ko abhi message bhej sakte hain</h2>
+        <div className="ad-muted" style={{ marginTop: 4 }}>
+          Template chuno, ek click mein sabko WhatsApp par bhejo.
+          {handover > 0 ? ` · ${handover} chats counselor handover par hain.` : ""}
+        </div>
+      </div>
+
+      <div className="ad-grid ad-g4" style={{ marginBottom: 16 }}>
+        <div className="ad-card ad-kpi">
+          <div className="l">Total leads</div>
+          <div className="v">{Object.values(byStatus).reduce((a, b) => a + b, 0)}</div>
+        </div>
+        <div className="ad-card ad-kpi">
+          <div className="l">Qualified</div>
+          <div className="v">{byStatus.Qualified || 0}</div>
+        </div>
+        <div className="ad-card ad-kpi">
+          <div className="l">Visits booked</div>
+          <div className="v">{byStatus["Visit booked"] || 0}</div>
+        </div>
+        <div className="ad-card ad-kpi">
+          <div className="l">Handover open</div>
+          <div className="v">{handover}</div>
+        </div>
+      </div>
+
+      <div className="ad-grid ad-g2">
+        <div className="ad-card">
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
+            <h2>Funnel</h2>
+            <span className="ad-muted">CRM status</span>
           </div>
-        ))}
-      </div>
+          <div className="ad-funnel">
+            {FUNNEL.map((status) => {
+              const count = byStatus[status] || 0;
+              const pct = Math.round((count / maxFunnel) * 100);
+              return (
+                <div className="ad-fr" key={status}>
+                  <div>{status}</div>
+                  <div className="bar">
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="num" style={{ textAlign: "right" }}>
+                    {count}
+                    <small className="ad-muted" style={{ display: "block" }}>
+                      {Math.round((count / total) * 100)}%
+                    </small>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
-      <section>
-        <h2 className="mb-3 text-lg font-semibold text-[var(--ink)]">Recent leads</h2>
-        <div className="bf-table-wrap">
-          <table className="bf-table min-w-[640px]">
+        <div className="ad-card">
+          <h2 style={{ marginBottom: 12 }}>Sources</h2>
+          {Object.keys(bySource).length === 0 ? (
+            <div className="ad-muted">Abhi koi lead nahi.</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {Object.entries(bySource)
+                .sort((a, b) => b[1] - a[1])
+                .map(([tag, count]) => (
+                  <div key={tag} style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>{tag}</span>
+                    <b>{count}</b>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          <h2 style={{ margin: "20px 0 12px" }}>Recent leads</h2>
+          <table className="ad-table">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>WhatsApp</th>
-                <th>State</th>
-                <th>Source</th>
+                <th>Parent</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
               {recent.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="text-[var(--muted)]">
-                    No leads yet.
+                  <td colSpan={2} className="ad-muted">
+                    Koi lead nahi — WhatsApp pe message aane do ya sheet upload karo.
                   </td>
                 </tr>
               ) : (
                 recent.map((l) => (
                   <tr key={l.id}>
-                    <td className="font-medium">{l.name || "—"}</td>
-                    <td>{l.waId}</td>
                     <td>
-                      <span className="rounded-md bg-[var(--bg)] px-2 py-0.5 text-xs font-medium text-[var(--primary)]">
-                        {l.botState}
-                      </span>
+                      {l.name || l.profileName || "—"}
+                      <small className="ad-muted" style={{ display: "block" }}>
+                        {l.waId}
+                      </small>
                     </td>
-                    <td>{l.source}</td>
+                    <td>
+                      <span className="ad-chip">{l.crmStatus}</span>
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
+          <div style={{ marginTop: 12 }}>
+            <Link className="ad-btn sm" href="/admin/leads">
+              Saari leads
+            </Link>
+          </div>
         </div>
-      </section>
-    </div>
+      </div>
+    </>
   );
 }

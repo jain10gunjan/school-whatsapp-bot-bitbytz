@@ -4,6 +4,8 @@ import {
   runExpireHoldsJob,
   runPaymentRemindersJob,
 } from "@/lib/cron/jobs";
+import { runSchoolFollowups } from "@/lib/bot/school/followups";
+import { processAllActiveCampaigns } from "@/lib/db/queries/campaigns";
 
 declare global {
   var __bankFincorpCronStarted: boolean | undefined;
@@ -40,5 +42,21 @@ export function startCronJobs() {
     }
   });
 
-  console.log("[cron] Bank Fincorp jobs scheduled");
+  cron.schedule("*/15 * * * *", async () => {
+    try {
+      await runSchoolFollowups();
+    } catch (err) {
+      console.error("[cron] school followups", err);
+    }
+  });
+
+  cron.schedule("*/2 * * * *", async () => {
+    try {
+      await processAllActiveCampaigns();
+    } catch (err) {
+      console.error("[cron] campaigns", err);
+    }
+  });
+
+  console.log("[cron] jobs scheduled");
 }

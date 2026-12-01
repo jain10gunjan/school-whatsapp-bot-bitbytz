@@ -1,12 +1,22 @@
-/** Prisma-created PascalCase table names in public schema. */
+/**
+ * Vidya Niketan table names.
+ * Isolated from Bank Fincorp (`Lead`, `AdminUser`, `MessageLog`, …) on the same DB host.
+ */
 export const T = {
-  AdminUser: "AdminUser",
+  AdminUser: "VnAdminUser",
+  Lead: "VnLead",
+  MessageLog: "VnMessageLog",
+  AppSetting: "VnAppSetting",
+  /** Legacy bank-only names kept for unused leftover routes; school app must not write these. */
   DemoSlot: "DemoSlot",
-  Lead: "Lead",
   Enrollment: "Enrollment",
   Payment: "Payment",
   Attendance: "Attendance",
   ReferralReward: "ReferralReward",
-  MessageLog: "MessageLog",
-  AppSetting: "AppSetting",
+  SchoolSeat: "SchoolSeat",
+  VisitSlot: "VisitSlot",
+  BusRoute: "BusRoute",
+  MediaAsset: "MediaAsset",
+  Campaign: "VnCampaign",
+  CampaignSend: "VnCampaignSend",
 } as const;

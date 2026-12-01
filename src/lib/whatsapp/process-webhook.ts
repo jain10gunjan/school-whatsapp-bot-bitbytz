@@ -1,6 +1,7 @@
 import { parseWaId } from "@/lib/utils";
 import { findOrCreateLead } from "@/lib/bot/leads";
 import { handleInboundText } from "@/lib/bot/conversation";
+import { MEDIA_TYPES } from "@/lib/bot/school/data";
 import { extractInboundAction, type InboundMessage } from "@/lib/whatsapp/inbound";
 import { T } from "@/lib/db/tables";
 import { newId } from "@/lib/db/ids";
@@ -47,7 +48,8 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookPayload) {
           source: message.referral?.ctwa_clid ? "ctwa" : "organic",
         });
 
-        const body = extractInboundAction(message) || (message.referral ? "hi" : "");
+        const isMedia = MEDIA_TYPES.has(message.type || "");
+        const body = isMedia ? "" : extractInboundAction(message) || (message.referral ? "hi" : "");
 
         // Claim message id first (unique) — skips duplicates
         const { error: claimErr } = await supabase.from(T.MessageLog).insert({
@@ -66,9 +68,12 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookPayload) {
           continue;
         }
 
-        if (body || message.referral) {
+        if (body || isMedia || message.referral) {
           try {
-            const sendResult = await handleInboundText(lead, body || "hi");
+            const sendResult = await handleInboundText(lead, body || (message.referral ? "hi" : ""), {
+              messageType: isMedia ? message.type : undefined,
+              source: message.referral?.ctwa_clid ? "ctwa" : undefined,
+            });
             console.log("[whatsapp] reply result", sendResult);
           } catch (err) {
             console.error("[whatsapp] handler error", err);
