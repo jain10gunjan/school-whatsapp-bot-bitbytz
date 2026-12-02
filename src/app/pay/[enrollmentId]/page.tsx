@@ -80,7 +80,7 @@ export default async function PayPage({
 
   return (
     <main className="mx-auto max-w-lg px-6 py-16">
-      <p className="text-sm uppercase tracking-[0.15em] text-[var(--muted)]">Bank Fincorp</p>
+      <p className="text-sm uppercase tracking-[0.15em] text-[var(--muted)]">Vidya Niketan School</p>
       <h1 className="mt-2 font-[family-name:var(--font-display)] text-4xl">Secure checkout</h1>
       <p className="mt-3 text-[var(--muted)]">{enrollment.slot.title}</p>
       <p className="mt-1 text-2xl font-[family-name:var(--font-display)]">

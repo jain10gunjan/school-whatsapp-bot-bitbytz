@@ -26,12 +26,9 @@ export function AdminNav({ username }: { username: string }) {
   return (
     <aside className="bf-card flex w-full flex-col gap-6 p-5 md:sticky md:top-6 md:w-60 md:self-start">
       <div>
-        <p className="bf-logo-mark text-xl">
-          <span className="bf-bank">Bank</span>
-          <span className="bf-fincorp">fincorp</span>
-        </p>
+        <p className="bf-logo-mark text-xl text-[var(--primary)]">VN</p>
         <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-          Admin console
+          Vidya Niketan · Admission Desk
         </p>
         <p className="mt-3 truncate rounded-md bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--muted)]">
           Signed in as <span className="font-medium text-[var(--ink)]">{username}</span>

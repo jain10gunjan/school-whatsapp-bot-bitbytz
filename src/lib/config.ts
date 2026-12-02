@@ -1,6 +1,6 @@
 /** Always read from process.env at access time (Next can load .env.local after module init). */
 export const config = {
-  appName: "Bank Fincorp",
+  appName: "Vidya Niketan School",
   get appUrl() {
     return process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
   },
@@ -14,7 +14,7 @@ export const config = {
     return Number(process.env.SEAT_HOLD_MINUTES || 15);
   },
   get demoJoinUrl() {
-    return process.env.DEMO_JOIN_URL || "https://meet.google.com/bank-fincorp-demo";
+    return process.env.DEMO_JOIN_URL || process.env.SCHOOL_ENQUIRY_FORM_URL || "https://school.example/enquiry";
   },
   get jwtSecret() {
     return process.env.ADMIN_JWT_SECRET || "dev-only-change-me";

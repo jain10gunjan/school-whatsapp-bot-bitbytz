@@ -53,7 +53,7 @@ export function RazorpayCheckout(props: Props) {
       key: props.keyId,
       amount: props.amountPaise,
       currency: "INR",
-      name: "Bank Fincorp",
+      name: "Vidya Niketan School",
       description: props.description,
       order_id: props.orderId,
       prefill: {

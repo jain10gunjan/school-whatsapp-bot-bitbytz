@@ -2,21 +2,21 @@
 @import "tailwindcss";
 
 :root {
-  /* BankFincorp — navy + orange (from bankfincorp.com) */
-  --bg: #f4f7fa;
+  /* Vidya Niketan — school green/teal (matches Admission Desk theme) */
+  --bg: #f3f6f4;
   --bg-2: #ffffff;
-  --ink: #1d283a;
-  --muted: #545964;
-  --accent: #ff6b1f;
-  --accent-2: #163c64;
-  --primary: #163c64;
-  --line: #e1e7ef;
+  --ink: #13211d;
+  --muted: #586964;
+  --accent: #0b7a63;
+  --accent-2: #095544;
+  --primary: #0b4f41;
+  --line: #dbe3df;
   --danger: #ef4444;
   --card: #ffffff;
   --success: #0f9d6e;
-  --shadow-card: 0 4px 24px -4px hsl(211 64% 24% / 0.1);
-  --shadow-elevated: 0 8px 40px -8px hsl(211 64% 24% / 0.16);
-  --gradient-brand: linear-gradient(135deg, #163c64 0%, #ff6b1f 100%);
+  --shadow-card: 0 4px 24px -4px hsl(160 40% 20% / 0.1);
+  --shadow-elevated: 0 8px 40px -8px hsl(160 40% 20% / 0.16);
+  --gradient-brand: linear-gradient(135deg, #0b4f41 0%, #0b7a63 100%);
   --font-display: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
   --font-body: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
 }
@@ -41,8 +41,8 @@ body {
   margin: 0;
   color: var(--ink);
   background:
-    radial-gradient(900px 480px at 100% -10%, rgba(255, 107, 31, 0.08), transparent 55%),
-    radial-gradient(700px 420px at 0% 0%, rgba(22, 60, 100, 0.07), transparent 50%),
+    radial-gradient(900px 480px at 100% -10%, rgba(11, 122, 99, 0.08), transparent 55%),
+    radial-gradient(700px 420px at 0% 0%, rgba(11, 79, 65, 0.07), transparent 50%),
     var(--bg);
   font-family: var(--font-body);
 }
@@ -106,7 +106,7 @@ textarea {
 
 .bf-input:focus {
   border-color: color-mix(in srgb, var(--primary) 45%, var(--line));
-  box-shadow: 0 0 0 3px rgba(22, 60, 100, 0.12);
+  box-shadow: 0 0 0 3px rgba(11, 122, 99, 0.12);
 }
 
 .bf-table-wrap {
@@ -144,7 +144,7 @@ textarea {
 }
 
 .bf-table tbody tr:hover {
-  background: rgba(22, 60, 100, 0.025);
+  background: rgba(11, 79, 65, 0.025);
 }
 
 .bf-logo-mark {
@@ -154,12 +154,4 @@ textarea {
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
-}
-
-.bf-logo-mark .bf-bank {
-  color: var(--accent);
-}
-
-.bf-logo-mark .bf-fincorp {
-  color: var(--primary);
 }
